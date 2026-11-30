@@ -121,10 +121,22 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 .report-sign .sign-space img.stamp-img{width:76px;height:76px;object-fit:contain;position:absolute;right:2px;top:-12px;opacity:.88}
 .report-sign .sign-space .signature-img.wali{max-width:135px}
 @media print{.signature-draw-tools{display:none!important}}
+
+.report-batch-tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px}
+.report-batch-tools button{white-space:normal}
+@media(max-width:760px){
+ #tab-cetak .row{display:grid;grid-template-columns:1fr 1fr}
+ #tab-cetak .row .field{min-width:0}
+ #tab-cetak .row button{width:100%;min-height:42px}
+}
+.auth-screen{position:fixed;inset:0;z-index:100;background:linear-gradient(135deg,#0f294a,#1d4ed8);display:grid;place-items:center;padding:18px}.auth-card{width:min(420px,100%);background:#fff;border-radius:16px;padding:26px;box-shadow:0 20px 60px #06152d66}.auth-card h1{margin:0 0 5px;color:#0f294a;font-size:22px}.auth-card p{color:#64748b;margin:0 0 18px}.auth-card .field{margin:12px 0}.auth-card button{width:100%;margin-top:8px}.user-chip{font-size:12px;color:#475569}.admin-only{display:none}.auth-note{font-size:12px;color:#64748b;margin-top:12px}.user-table td{vertical-align:middle}
+#tab-akademik .modal-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:650px){#tab-akademik .modal-grid{grid-template-columns:1fr}#tab-akademik .row{flex-wrap:wrap}}
 </style>
 </head>
 <body>
-<div class="app">
+<div class="auth-screen" id="authScreen"><form class="auth-card" id="loginForm"><div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#1d4ed8;margin-bottom:8px">SMPS FILADELFIA PEMANGKAT</div><h1>Masuk e-Rapor SMP</h1><p>Masuk menggunakan akun operator atau akun guru yang dibuat oleh operator.</p><div class="status" style="margin:10px 0"><b>Akun awal operator:</b> username <code>admin</code> · password <code>admin123</code>. Segera ganti password setelah login.</div><div class="field"><label>Username</label><input id="loginUsername" autocomplete="username" required></div><div class="field"><label>Password</label><input id="loginPassword" type="password" autocomplete="current-password" required></div><div id="loginError" class="status error hidden"></div><button id="loginButton" type="submit">Masuk</button><div class="auth-note">Sesi login berlaku maksimal 8 jam. Password awal admin adalah admin123; segera ganti setelah masuk.</div></form></div>
+<div class="app" id="mainApp" style="display:none">
 <aside class="sidebar">
   <div class="brand"><b>▣ e-RAPOR SMP</b><span>Kurikulum Merdeka • Fase D</span></div>
   <div class="school"><b>SMPS FILADELFIA PEMANGKAT</b><br>NPSN: 30100253 • TA 2026/2027</div>
@@ -135,7 +147,9 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
     <button data-tab="nilai">✎ Input Nilai</button>
     <button data-tab="wali">✓ Absensi & Catatan Wali</button>
     <button data-tab="cetak">▧ Cetak Rapor</button>
-    <button data-tab="koneksi">⇄ Koneksi Google Sheets</button>
+    <button data-tab="koneksi" class="operator-only">⇄ Koneksi Google Sheets</button>
+    <button data-tab="akun" class="operator-only">♙ Manajemen Akun</button>
+    <button data-tab="akademik" class="operator-only">⇧ Kenaikan & Arsip</button>
   </nav>
   <div class="sidefoot">Kepsek: ROLIN, S.Th, S.Pd<br>Waka Kur: A. SISWANTO, S.Pd.Kim</div>
 </aside>
@@ -143,6 +157,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 <header class="top">
   <strong id="pageTitle">Dashboard e-Rapor SMP</strong>
   <div class="top-actions">
+    <span class="user-chip" id="userInfo"></span><button class="secondary" id="changePasswordBtn" type="button">Ganti Password</button><button class="danger" id="logoutBtn" type="button">Keluar</button>
     <select id="semester" class="control" style="width:auto"><option value="1 (Ganjil)">Semester 1 (Ganjil)</option><option value="2 (Genap)">Semester 2 (Genap)</option></select>
     <button class="green" id="syncBtn">Simpan semua ke Sheets</button>
   </div>
@@ -162,6 +177,15 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 
 <section class="panel" id="tab-referensi">
   <div class="card"><div class="row"><div class="field"><label>Mata Pelajaran</label><select id="refMapel"></select></div></div><div id="refContent"></div></div>
+  <div class="card operator-only" id="cpEditorCard">
+    <h3>Editor Capaian Pembelajaran & Tujuan Pembelajaran</h3>
+    <p class="muted">Operator dapat memperbarui CP dan maksimal tiga TP untuk mata pelajaran terpilih.</p>
+    <div class="field"><label>Capaian Pembelajaran (CP)</label><textarea id="editCP" rows="3"></textarea></div>
+    <div class="field"><label>Tujuan Pembelajaran 1</label><textarea id="editTP1" rows="2"></textarea></div>
+    <div class="field"><label>Tujuan Pembelajaran 2</label><textarea id="editTP2" rows="2"></textarea></div>
+    <div class="field"><label>Tujuan Pembelajaran 3</label><textarea id="editTP3" rows="2"></textarea></div>
+    <button type="button" id="saveCPBtn">Simpan CP & TP</button> <span id="cpSaveStatus" class="muted"></span>
+  </div>
 </section>
 
 <section class="panel" id="tab-siswa">
@@ -195,7 +219,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 
 <section class="panel" id="tab-cetak">
   <div class="card no-print">
-    <div class="row"><div class="field"><label>Kelas</label><select id="cetakKelas"></select></div><div class="field"><label>Peserta Didik</label><select id="cetakSiswa"></select></div><div class="field"><label>Tanggal rapor</label><input id="tanggalRapor" value="Pemangkat, 19 Desember 2026"></div><button id="previewBtn">Tampilkan Rapor</button><button class="green" id="printBtn">Cetak / Simpan PDF</button></div>
+    <div class="row"><div class="field"><label>Kelas</label><select id="cetakKelas"></select></div><div class="field"><label>Peserta Didik</label><select id="cetakSiswa"></select></div><div class="field"><label>Tanggal rapor</label><input id="tanggalRapor" value="Pemangkat, 19 Desember 2026"></div><button id="previewBtn">Tampilkan Rapor</button><button class="green" id="printBtn">Cetak / Simpan PDF</button><button class="blue" id="bulkPrintBtn" type="button">Cetak Semua Siswa di Kelas</button><button class="secondary" id="ledgerBtn" type="button">Unduh Leger CSV</button></div>
     <div class="report-upload-tools">
       <div class="field"><label>Foto profil peserta didik</label><input id="photoUpload" type="file" accept="image/*"><small class="muted">Foto otomatis diperkecil dan disimpan pada data siswa.</small></div>
       <div class="field"><label>Logo resmi sekolah</label><input id="logoUpload" type="file" accept="image/*"><small class="muted">Unggah sekali; digunakan pada sampul rapor kelas VII.</small></div>
@@ -215,10 +239,33 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
   <div id="raporArea"></div>
 </section>
 
+<section class="panel" id="tab-akun">
+  <div class="card"><h2>Manajemen Akun Guru</h2><p class="muted">Pembuatan akun dilakukan manual oleh operator. Guru hanya dapat melihat kelas dan mata pelajaran yang ditetapkan.</p>
+    <form id="createUserForm"><div class="modal-grid">
+      <div class="field"><label>Nama lengkap guru *</label><input id="newUserName" required></div><div class="field"><label>Username *</label><input id="newUsername" minlength="4" maxlength="30" pattern="[a-zA-Z0-9._-]+" required></div>
+      <div class="field"><label>Password awal (minimal 10 karakter) *</label><input id="newUserPassword" type="password" minlength="10" required></div><div class="field"><label>Kelas yang dapat diakses *</label><select id="newUserClasses" multiple size="6" required></select></div>
+      <div class="field"><label>Mata pelajaran yang dapat diakses *</label><select id="newUserSubjects" multiple size="7" required></select></div>
+    </div><div class="row" style="margin-top:12px"><button type="submit">Buat Akun Guru</button><button class="secondary" type="button" id="refreshUsersBtn">Muat Ulang Daftar</button></div><div id="userAdminStatus" class="status">Buat akun sesuai penugasan guru.</div></form>
+  </div>
+  <div class="card"><h3>Daftar Akun</h3><div class="table-wrap"><table class="user-table"><thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Kelas</th><th>Mapel</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="usersBody"></tbody></table></div></div>
+</section>
+<section class="panel" id="tab-akademik">
+ <div class="card"><h2>Kenaikan Kelas & Arsip Peserta Didik</h2>
+  <p class="muted">Fitur ini mengubah kelas siswa secara massal atau memindahkan siswa kelas IX ke arsip lulusan. Pastikan data dan nilai sudah dicadangkan serta diverifikasi sebelum menjalankan proses.</p>
+  <div class="modal-grid">
+   <div class="field"><label>Kelas asal</label><select id="promoteFrom"><option>VII.A</option><option>VII.B</option><option>VIII.A</option><option>VIII.B</option><option>IX.A</option><option>IX.B</option></select></div>
+   <div class="field"><label>Aksi</label><select id="promoteAction"><option value="promote">Naikkan ke kelas berikutnya</option><option value="archive">Arsipkan sebagai lulusan (kelas IX)</option></select></div>
+   <div class="field"><label>Tahun ajaran / keterangan</label><input id="promoteYear" value="2026/2027"></div>
+  </div>
+  <div class="row"><button id="previewPromoteBtn" class="secondary" type="button">Pratinjau jumlah siswa</button><button id="runPromoteBtn" class="danger" type="button">Proses Kenaikan / Arsip</button></div>
+  <div id="promoteStatus" class="status">Pilih kelas dan pratinjau sebelum menjalankan proses.</div>
+ </div>
+ <div class="card"><h3>Arsip Peserta Didik</h3><div class="row"><button id="loadArchiveBtn" class="secondary" type="button">Muat Arsip</button><button id="exportArchiveBtn" class="green" type="button">Unduh Arsip CSV</button></div><div class="table-wrap"><table><thead><tr><th>NIS</th><th>NISN</th><th>Nama</th><th>Kelas terakhir</th><th>Tahun arsip</th><th>Status</th></tr></thead><tbody id="archiveBody"><tr><td colspan="6">Belum dimuat.</td></tr></tbody></table></div></div>
+</section>
 <section class="panel" id="tab-koneksi">
   <div class="card" style="max-width:760px">
     <h2>Koneksi Google Sheets</h2>
-    <p>Masukkan URL Web App Apps Script yang sudah di-deploy. Endpoint harus mendukung GET <code>?action=loadAll</code> dan POST JSON sesuai kode Apps Script Anda.</p>
+    <p>Masukkan URL Web App Apps Script yang sudah di-deploy. URL bawaan sudah disiapkan; jika membuat deployment baru, ganti URL ini. Endpoint harus mendukung GET <code>?action=loadAll</code> dan POST JSON sesuai kode Apps Script Anda.</p>
     <div class="field"><label>URL Web App (/exec)</label><input id="gasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec"></div>
     <div class="row" style="margin-top:12px"><button id="testBtn">Tes Koneksi</button><button id="loadBtn" class="green">Muat Data dari Sheets</button><button id="saveUrlBtn" class="secondary">Simpan URL</button></div>
     <div id="connectionStatus" class="status">Belum dilakukan tes koneksi.</div>
@@ -277,7 +324,7 @@ const STUDENTS_DEFAULT = [
 {kelas:'IX.B',nis:'1384',nisn:'0124792258',nama:'VINCENT JUANLAY',jk:'L',tempat_lahir:'SINGKAWANG',tgl_lahir:'2012-01-10',sekolah_asal:'SDS FILADELFIA',agama:'BUDDHA',ayah:'SUWANDY',ibu:'DEVI SAFITRI',alamat:'JL. MOH. SOHOR NO.30 PEMANGKAT'}
 ];
 const readLS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
-let state={siswa:readLS('erapor_siswa',STUDENTS_DEFAULT),guru:readLS('erapor_guru',[]),mapel:readLS('erapor_mapel',MAPEL_DEFAULT),nilai:readLS('erapor_nilai',[]),absensi:readLS('erapor_absensi',[]),sekolah:readLS('erapor_sekolah',[]),gasUrl:localStorage.getItem('erapor_gas_url')||GAS_DEFAULT};
+let state={siswa:readLS('erapor_siswa',STUDENTS_DEFAULT),guru:readLS('erapor_guru',[]),mapel:readLS('erapor_mapel',MAPEL_DEFAULT),nilai:readLS('erapor_nilai',[]),absensi:readLS('erapor_absensi',[]),sekolah:readLS('erapor_sekolah',[]),arsip:[],gasUrl:localStorage.getItem('erapor_gas_url')||GAS_DEFAULT};
 let editingNis=null;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -288,21 +335,21 @@ const classOptions=()=>CLASSES.map(c=>`<option value="${c}">${c}</option>`).join
 function setStatus(msg,type=''){const el=$('connectionStatus');el.className='status '+type;el.textContent=msg;}
 function switchTab(id){document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$('pageTitle').textContent=document.querySelector(`[data-tab="${id}"]`).textContent.trim();if(id==='cetak')populateCetak();}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
-function init(){['filterKelas','nilaiKelas','waliKelas','cetakKelas'].forEach(id=>$(id).innerHTML=(id==='filterKelas'?'<option value="ALL">Semua Kelas</option>':'')+classOptions());$('gasUrl').value=state.gasUrl;$('nilaiMapel').innerHTML=state.mapel.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;renderAll();}
+function init(){if($('newUserClasses'))$('newUserClasses').innerHTML=CLASSES.map(c=>`<option value="${c}">${c}</option>`).join('');if($('newUserSubjects'))$('newUserSubjects').innerHTML=MAPEL_DEFAULT.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');['filterKelas','nilaiKelas','waliKelas','cetakKelas'].forEach(id=>$(id).innerHTML=(id==='filterKelas'?'<option value="ALL">Semua Kelas</option>':'')+classOptions());$('gasUrl').value=state.gasUrl;$('nilaiMapel').innerHTML=state.mapel.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;renderAll();}
 function renderAll(){renderDashboard();renderRef();renderSiswa();renderGuru();renderNilai();renderWali();populateCetak();}
 function renderDashboard(){ $('statSiswa').textContent=state.siswa.length;$('statGuru').textContent=state.guru.length;$('statMapel').textContent=state.mapel.length;$('statDb').textContent=state.gasUrl?'Siap koneksi':'Lokal';$('dbHint').textContent='Data siswa aktual dalam aplikasi';$('rombelBody').innerHTML=CLASSES.map(c=>{let ss=state.siswa.filter(s=>s.kelas===c),l=ss.filter(s=>s.jk==='L').length,p=ss.filter(s=>s.jk==='P').length;let wali=state.guru.find(g=>g.kelas_wali===c)?.nama_guru||WALI_DEFAULT[c]||'-';return `<tr><td>${c}</td><td>Fase D</td><td>${esc(wali)}</td><td>${l}</td><td>${p}</td><td><b>${ss.length}</b></td></tr>`}).join('');}
-function renderRef(){let m=state.mapel.find(x=>x.kode===$('refMapel').value)||state.mapel[0];if(!m){$('refContent').innerHTML='Belum ada data mapel.';return;}let tps=m.tp||[m.tp1,m.tp2,m.tp3].filter(Boolean);$('refContent').innerHTML=`<div class="status"><b>${esc(m.nama)}</b><br>${esc(m.cp||'')}</div><h3>Tujuan Pembelajaran (TP)</h3>${tps.map((t,i)=>`<div class="card"><b>TP ${i+1}</b> – ${esc(t)}</div>`).join('')}`;}
+function renderRef(){let m=state.mapel.find(x=>x.kode===$('refMapel').value)||state.mapel[0];if(!m){$('refContent').innerHTML='Belum ada data mapel.';return;}let tps=m.tp||[m.tp1,m.tp2,m.tp3].filter(Boolean);$('refContent').innerHTML=`<div class="status"><b>${esc(m.nama)}</b><br>${esc(m.cp||'')}</div><h3>Tujuan Pembelajaran (TP)</h3>${tps.map((t,i)=>`<div class="card"><b>TP ${i+1}</b> – ${esc(t)}</div>`).join('')}`;if($('editCP')){$('editCP').value=m.cp||'';$('editTP1').value=tps[0]||'';$('editTP2').value=tps[1]||'';$('editTP3').value=tps[2]||'';}}
 function renderSiswa(){let k=$('filterKelas').value||'ALL',arr=state.siswa.filter(s=>k==='ALL'||s.kelas===k);$('siswaBody').innerHTML=arr.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.kelas)}</td><td>${esc(s.nis)} / ${esc(s.nisn)}</td><td><b>${esc(s.nama)}</b></td><td>${esc(s.jk)}</td><td>${esc(s.tempat_lahir)}, ${esc(s.tgl_lahir)}</td><td>${esc(s.agama)}</td><td>${esc(s.ayah)} / ${esc(s.ibu)}</td><td><button class="secondary" data-edit="${esc(s.nis)}">Edit</button> <button class="danger" data-del="${esc(s.nis)}">Hapus</button></td></tr>`).join('')||'<tr><td colspan="9">Belum ada siswa pada filter ini.</td></tr>'; $('siswaBody').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openSiswa(b.dataset.edit));$('siswaBody').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>deleteSiswa(b.dataset.del));}
 function renderGuru(){$('guruBody').innerHTML=state.guru.map(g=>`<tr><td>${esc(g.id_guru)}</td><td>${esc(g.nama_guru)}</td><td>${esc(g.kelas_wali)}</td><td>${esc(g.jabatan)}</td></tr>`).join('')||Object.entries(WALI_DEFAULT).map(([k,v])=>`<tr><td>—</td><td>${esc(v)}</td><td>${k}</td><td>Wali Kelas (referensi)</td></tr>`).join('');}
 function scoreKey(nis,kode,s=sem()){return `${s}_${nis}_${kode}`;}
 function findNilai(nis,kode){return state.nilai.find(n=>n.id_nilai===scoreKey(nis,kode)|| (String(n.nis)===String(nis)&&n.kode_mapel===kode&&n.semester===sem()))||{};}
 function descScore(m,a,b,c){let vals=[a,b,c].map((v,i)=>({v:Number(v)||0,t:(m.tp||[])[i]||`TP ${i+1}`})).filter(x=>x.v>0).sort((x,y)=>y.v-x.v);if(!vals.length)return'Belum ada data nilai TP.';let d=`Menunjukkan penguasaan yang baik dalam ${vals[0].t.toLowerCase()}.`;if(vals.length>1&&vals.at(-1).v<vals[0].v)d+=` Perlu peningkatan dalam ${vals.at(-1).t.toLowerCase()}.`;return d;}
 function renderNilai(){let k=$('nilaiKelas').value||CLASSES[0],kode=$('nilaiMapel').value||state.mapel[0]?.kode,m=state.mapel.find(x=>x.kode===kode);$('nilaiBody').innerHTML=state.siswa.filter(s=>s.kelas===k).map((s,i)=>{let r=findNilai(s.nis,kode),a=r.tp1??'',b=r.tp2??'',c=r.tp3??'',sas=r.sas??'',na=r.nilai_akhir??'';return `<tr data-nis="${esc(s.nis)}"><td>${i+1}</td><td><b>${esc(s.nama)}</b><br><small>NIS ${esc(s.nis)}</small></td><td><input type="number" min="0" max="100" class="tp1" value="${a}"></td><td><input type="number" min="0" max="100" class="tp2" value="${b}"></td><td><input type="number" min="0" max="100" class="tp3" value="${c}"></td><td><input type="number" min="0" max="100" class="sas" value="${sas}"></td><td class="na">${na}</td><td class="desc">${esc(r.deskripsi||'')}</td></tr>`}).join('')||'<tr><td colspan="8">Tidak ada siswa pada kelas ini.</td></tr>';}
-function saveNilai(){let k=$('nilaiKelas').value,kode=$('nilaiMapel').value,m=state.mapel.find(x=>x.kode===kode);document.querySelectorAll('#nilaiBody tr[data-nis]').forEach(tr=>{let nis=tr.dataset.nis;let get=cl=>{let v=tr.querySelector('.'+cl).value;return v===''?'':Number(v)};let tp1=get('tp1'),tp2=get('tp2'),tp3=get('tp3'),sas=get('sas');for(let v of [tp1,tp2,tp3,sas])if(v!==''&&(v<0||v>100)){throw new Error('Nilai harus antara 0 sampai 100.');}let vals=[tp1,tp2,tp3,sas].filter(v=>v!=='');if(!vals.length)return;let na=tp1===''||tp2===''||tp3===''||sas===''?'':Math.round(((tp1+tp2+tp3)/3)*.6+sas*.4);let id=scoreKey(nis,kode);let obj={id_nilai:id,semester:sem(),nis:String(nis),kelas:k,kode_mapel:kode,tp1,tp2,tp3,sas,nilai_akhir:na,deskripsi:descScore(m,tp1,tp2,tp3)};let ix=state.nilai.findIndex(n=>n.id_nilai===id);if(ix>=0)state.nilai[ix]=obj;else state.nilai.push(obj);});saveLocal();renderNilai();alert('Nilai tersimpan di browser. Tekan Simpan semua ke Sheets untuk sinkronisasi.');}
+function saveNilai(){let k=$('nilaiKelas').value,kode=$('nilaiMapel').value,m=state.mapel.find(x=>x.kode===kode);document.querySelectorAll('#nilaiBody tr[data-nis]').forEach(tr=>{let nis=tr.dataset.nis;let get=cl=>{let v=tr.querySelector('.'+cl).value;return v===''?'':Number(v)};let tp1=get('tp1'),tp2=get('tp2'),tp3=get('tp3'),sas=get('sas');for(let v of [tp1,tp2,tp3,sas])if(v!==''&&(v<0||v>100)){throw new Error('Nilai harus antara 0 sampai 100.');}let vals=[tp1,tp2,tp3,sas].filter(v=>v!=='');if(!vals.length)return;let na=tp1===''||tp2===''||tp3===''||sas===''?'':Math.round(((tp1+tp2+tp3)/3)*.6+sas*.4);let id=scoreKey(nis,kode);let obj={id_nilai:id,semester:sem(),nis:String(nis),kelas:k,kode_mapel:kode,tp1,tp2,tp3,sas,nilai_akhir:na,deskripsi:descScore(m,tp1,tp2,tp3)};let ix=state.nilai.findIndex(n=>n.id_nilai===id);if(ix>=0)state.nilai[ix]=obj;else state.nilai.push(obj);});saveLocal();renderNilai();alert(currentUser?.role==='operator'?'Nilai tersimpan di browser. Tekan Simpan semua ke Sheets untuk menyimpan ke database.':'Nilai tersimpan di browser. Tekan Simpan nilai & absensi untuk menyimpan ke database.');}
 function waliKey(nis){return `${sem()}_${nis}`;}
 function findWali(nis){return state.absensi.find(a=>a.id_absensi===waliKey(nis)|| (String(a.nis)===String(nis)&&a.semester===sem()))||{};}
 function renderWali(){let k=$('waliKelas').value||CLASSES[0];$('waliBody').innerHTML=state.siswa.filter(s=>s.kelas===k).map(s=>{let r=findWali(s.nis);return `<tr data-nis="${esc(s.nis)}"><td>${esc(s.nama)}</td><td><input type="number" min="0" class="sakit" value="${r.sakit??0}"></td><td><input type="number" min="0" class="izin" value="${r.izin??0}"></td><td><input type="number" min="0" class="alpa" value="${r.alpa??0}"></td><td><input class="wide ekskul" value="${esc(r.ekskul??'Pramuka')}"></td><td><input class="wide predikat" value="${esc(r.predikat_ekskul??'Baik')}"></td><td><input class="wide catatan" value="${esc(r.catatan_wali??'')}"></td></tr>`}).join('')||'<tr><td colspan="7">Tidak ada siswa pada kelas ini.</td></tr>';}
-function saveWali(){let k=$('waliKelas').value;document.querySelectorAll('#waliBody tr[data-nis]').forEach(tr=>{let nis=tr.dataset.nis,id=waliKey(nis),obj={id_absensi:id,semester:sem(),nis:String(nis),kelas:k,sakit:Number(tr.querySelector('.sakit').value)||0,izin:Number(tr.querySelector('.izin').value)||0,alpa:Number(tr.querySelector('.alpa').value)||0,ekskul:tr.querySelector('.ekskul').value,predikat_ekskul:tr.querySelector('.predikat').value,catatan_wali:tr.querySelector('.catatan').value};let ix=state.absensi.findIndex(a=>a.id_absensi===id);if(ix>=0)state.absensi[ix]=obj;else state.absensi.push(obj);});saveLocal();alert('Data wali kelas tersimpan di browser. Sinkronkan ke Sheets.');}
+function saveWali(){let k=$('waliKelas').value;document.querySelectorAll('#waliBody tr[data-nis]').forEach(tr=>{let nis=tr.dataset.nis,id=waliKey(nis),obj={id_absensi:id,semester:sem(),nis:String(nis),kelas:k,sakit:Number(tr.querySelector('.sakit').value)||0,izin:Number(tr.querySelector('.izin').value)||0,alpa:Number(tr.querySelector('.alpa').value)||0,ekskul:tr.querySelector('.ekskul').value,predikat_ekskul:tr.querySelector('.predikat').value,catatan_wali:tr.querySelector('.catatan').value};let ix=state.absensi.findIndex(a=>a.id_absensi===id);if(ix>=0)state.absensi[ix]=obj;else state.absensi.push(obj);});saveLocal();alert('Data wali kelas tersimpan di browser. Tekan tombol Simpan untuk menyimpan ke Google Sheets.');}
 function openSiswa(nis=null){editingNis=nis;let form=$('siswaForm');form.reset();$('modalTitle').textContent=nis?'Edit Peserta Didik':'Tambah Peserta Didik';if(nis){let s=studentByNis(nis);Object.keys(s).forEach(k=>{if(form.elements[k])form.elements[k].value=s[k]??'';});form.elements.nis.readOnly=true;}else form.elements.nis.readOnly=false;$('siswaModal').classList.remove('hidden');}
 function closeSiswa(){$('siswaModal').classList.add('hidden');}
 function deleteSiswa(nis){if(!confirm('Hapus siswa NIS '+nis+'? Data nilai dan absensi terkait tidak otomatis dihapus.'))return;state.siswa=state.siswa.filter(s=>String(s.nis)!==String(nis));saveLocal();renderAll();}
@@ -423,12 +470,29 @@ function renderReport(){
   updatePhotoPreview(st);
 }
 function parseCsv(text){let rows=[],row=[],v='',q=false;for(let i=0;i<text.length;i++){let c=text[i];if(c==='"'&&q&&text[i+1]==='"'){v+='"';i++;}else if(c==='"')q=!q;else if(c===','&&!q){row.push(v);v='';}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&text[i+1]==='\n')i++;row.push(v);if(row.some(x=>x.trim()))rows.push(row);row=[];v='';}else v+=c;}row.push(v);if(row.some(x=>x.trim()))rows.push(row);if(!rows.length)return[];let headers=rows.shift().map(h=>h.trim().toLowerCase());return rows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,(r[i]||'').trim()]))).filter(x=>x.nis&&x.nama);}
-async function apiGet(){let url=state.gasUrl.trim();if(!url)throw new Error('URL Web App belum diisi.');let res=await fetch(url+'?action=loadAll&ts='+Date.now(),{method:'GET',redirect:'follow'});if(!res.ok)throw new Error('HTTP '+res.status);let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Respons API tidak valid.');return data;}
-async function apiPost(sheetName,rows,keyField){if(!rows.length)return {saved:0};let res=await fetch(state.gasUrl.trim(),{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({sheetName,rows,keyField})});if(!res.ok)throw new Error('Gagal menyimpan '+sheetName+' (HTTP '+res.status+').');let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Gagal menyimpan '+sheetName);return data;}
+let authToken=sessionStorage.getItem('erapor_session_token')||'',currentUser=null;
+async function apiGet(action='loadAll'){let url=state.gasUrl.trim();if(!url)throw new Error('URL Web App belum diisi.');let res=await fetch(url,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,token:authToken})});if(!res.ok)throw new Error('HTTP '+res.status);let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Respons API tidak valid.');return data;}
+async function apiPost(sheetName,rows,keyField){if(!rows.length)return {saved:0};let res=await fetch(state.gasUrl.trim(),{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'saveRows',token:authToken,sheetName,rows,keyField})});if(!res.ok)throw new Error('Gagal menyimpan '+sheetName+' (HTTP '+res.status+').');let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Gagal menyimpan '+sheetName);return data;}
+async function authPost(payload){let res=await fetch(state.gasUrl.trim(),{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});if(!res.ok)throw new Error('HTTP '+res.status);let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Permintaan gagal.');return data;}
+function applyRoleUI(){const op=currentUser?.role==='operator';document.querySelectorAll('.nav button').forEach(b=>b.style.display='');document.querySelectorAll('.operator-only').forEach(el=>el.style.display=op?'':'none');$('syncBtn').style.display='';$('syncBtn').textContent=op?'Simpan semua ke Sheets':'Simpan nilai & absensi';$('userInfo').textContent=currentUser?`${currentUser.nama_lengkap} • ${op?'Operator':'Guru'}`:'';if(!op){document.querySelector('[data-tab="nilai"]').style.display='';document.querySelector('[data-tab="wali"]').style.display='';document.querySelector('[data-tab="cetak"]').style.display='';document.querySelector('[data-tab="siswa"]').style.display='none';document.querySelector('[data-tab="referensi"]').style.display='none';document.querySelector('[data-tab="koneksi"]').style.display='none';document.querySelector('[data-tab="dashboard"]').style.display='none';$('nilaiKelas').value=(currentUser.kelas_akses||'').split(',')[0]||CLASSES[0];$('waliKelas').value=(currentUser.kelas_akses||'').split(',')[0]||CLASSES[0];const allowed=(currentUser.kelas_akses||'').split(',');['nilaiKelas','waliKelas','cetakKelas','filterKelas'].forEach(id=>{const el=$(id);el.innerHTML=(id==='filterKelas'?'':'')+allowed.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');});const allowedSubjects=(currentUser.mapel_akses||'').split(',');$('nilaiMapel').innerHTML=state.mapel.filter(m=>allowedSubjects.includes(String(m.kode))).map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;}}
+async function startAuthenticatedApp(user){currentUser=user;$('authScreen').classList.add('hidden');$('mainApp').style.display='flex';applyRoleUI();await loadSheets();if(user.must_change_password)alert('Demi keamanan, segera gunakan tombol Ganti Password untuk mengganti password awal.');}
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginButton').disabled=true;$('loginButton').textContent='Memeriksa…';$('loginError').classList.add('hidden');try{const d=await authPost({action:'login',username:$('loginUsername').value,password:$('loginPassword').value});authToken=d.token;sessionStorage.setItem('erapor_session_token',authToken);await startAuthenticatedApp(d.user);}catch(err){$('loginError').textContent=err.message;$('loginError').classList.remove('hidden');}finally{$('loginButton').disabled=false;$('loginButton').textContent='Masuk';}});
+$('logoutBtn').onclick=async()=>{try{await authPost({action:'logout',token:authToken});}catch(e){}authToken='';currentUser=null;sessionStorage.removeItem('erapor_session_token');location.reload();};
+$('changePasswordBtn').onclick=async()=>{const oldPassword=prompt('Masukkan password lama:');if(oldPassword===null)return;const newPassword=prompt('Masukkan password baru (minimal 10 karakter):');if(newPassword===null)return;const confirmPassword=prompt('Ulangi password baru:');if(newPassword!==confirmPassword){alert('Konfirmasi password tidak sama.');return;}try{const d=await authPost({action:'changePassword',token:authToken,oldPassword,newPassword});alert(d.message);}catch(e){alert(e.message);}};
+async function loadUsers(){const d=await apiGet('listUsers');$('usersBody').innerHTML=d.users.map(u=>`<tr><td>${esc(u.nama_lengkap)}</td><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td>${esc(u.kelas_akses||'—')}</td><td>${esc(u.mapel_akses||'—')}</td><td>${esc(u.status)}</td><td>${u.role==='operator'?'—':`<button class="${u.status==='aktif'?'danger':'green'}" data-userid="${esc(u.user_id)}" data-status="${u.status==='aktif'?'nonaktif':'aktif'}">${u.status==='aktif'?'Nonaktifkan':'Aktifkan'}</button>`}</td></tr>`).join('');$('usersBody').querySelectorAll('[data-userid]').forEach(b=>b.onclick=async()=>{try{await authPost({action:'setUserStatus',token:authToken,user_id:b.dataset.userid,status:b.dataset.status});await loadUsers();}catch(e){alert(e.message);}});}
+$('refreshUsersBtn').onclick=()=>loadUsers().catch(e=>alert(e.message));
+$('createUserForm').addEventListener('submit',async e=>{e.preventDefault();const classes=[...$('newUserClasses').selectedOptions].map(o=>o.value),subjects=[...$('newUserSubjects').selectedOptions].map(o=>o.value);if(!classes.length||!subjects.length){alert('Pilih minimal satu kelas dan satu mata pelajaran.');return;}try{const d=await authPost({action:'createUser',token:authToken,nama_lengkap:$('newUserName').value,username:$('newUsername').value,password:$('newUserPassword').value,kelas_akses:classes.join(','),mapel_akses:subjects.join(',')});$('userAdminStatus').textContent=d.message+' Sampaikan username dan password awal secara pribadi kepada guru.';$('createUserForm').reset();await loadUsers();}catch(err){$('userAdminStatus').textContent=err.message;}});
+
 function normalizeMapel(rows){return rows.map(r=>({...r,tp:r.tp||[r.tp1,r.tp2,r.tp3].filter(Boolean)}));}
-async function testConnection(){try{setStatus('Menghubungkan ke Apps Script…');let d=await apiGet();setStatus(`Koneksi berhasil. Data diterima: ${d.siswa?.length||0} siswa, ${d.guru?.length||0} guru, ${d.mapel?.length||0} mapel.`, 'ok');$('statDb').textContent='Terhubung';$('dbHint').textContent='API merespons';}catch(e){setStatus('Tes koneksi gagal: '+e.message,'error');}}
-async function loadSheets(){try{setStatus('Memuat data dari Google Sheets…');let d=await apiGet();state.sekolah=d.sekolah||[];state.guru=d.guru||[];state.siswa=(d.siswa||[]).map(s=>({...s,nis:String(s.nis??''),nisn:String(s.nisn??'')}));state.mapel=normalizeMapel(d.mapel||[]);state.nilai=d.nilai||[];state.absensi=d.absensi||[];saveLocal();localStorage.setItem('erapor_guru',JSON.stringify(state.guru));localStorage.setItem('erapor_mapel',JSON.stringify(state.mapel));$('nilaiMapel').innerHTML=state.mapel.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;renderAll();setStatus(`Berhasil memuat database: ${state.siswa.length} siswa, ${state.guru.length} guru, ${state.mapel.length} mapel.`, 'ok');$('statDb').textContent='Terhubung';$('dbHint').textContent='Data dimuat dari Sheets';}catch(e){setStatus('Gagal memuat data: '+e.message,'error');}}
-async function syncAll(){try{if(!state.gasUrl)throw new Error('URL Apps Script belum diatur.');$('syncBtn').disabled=true;$('syncBtn').textContent='Menyimpan…';let schoolRows=state.sekolah.length?state.sekolah:[{npsn:'30100253',nama_sekolah:'SMPS Filadelfia Pemangkat',alamat:'Jl. Moh. Sohor Pemangkat',kabupaten:'Kabupaten Sambas',provinsi:'Kalimantan Barat',tahun_ajaran:'2026/2027',kepala_sekolah:'ROLIN, S.Th, S.Pd',waka_kurikulum:'A. SISWANTO, S.Pd.Kim'}];let mapelRows=state.mapel.map(m=>({kode:m.kode,kelompok:m.kelompok,nama:m.nama,cp:m.cp,tp1:(m.tp||[])[0]||m.tp1||'',tp2:(m.tp||[])[1]||m.tp2||'',tp3:(m.tp||[])[2]||m.tp3||''}));let results=[];for(let [name,rows,key] of [['Sekolah',schoolRows,'npsn'],['Guru_Wali',state.guru,'id_guru'],['Siswa',state.siswa.map(s=>({...s,id_siswa:s.id_siswa||`${s.kelas}_${s.nis}`})),'id_siswa'],['Mapel_CP_ATP',mapelRows,'kode'],['Nilai_Sumatif',state.nilai,'id_nilai'],['Absensi_Catatan',state.absensi,'id_absensi']]){let r=await apiPost(name,rows,key);results.push(name+': '+(r.saved??rows.length));}alert('Sinkronisasi selesai. '+results.join(' | '));setStatus('Sinkronisasi selesai: '+results.join(' | '),'ok');}catch(e){alert('Sinkronisasi gagal: '+e.message);setStatus('Sinkronisasi gagal: '+e.message,'error');}finally{$('syncBtn').disabled=false;$('syncBtn').textContent='Simpan semua ke Sheets';}}
+async function testConnection(){try{setStatus('Menghubungkan ke Apps Script…');let r=await fetch(state.gasUrl.trim()+'?action=ping&ts='+Date.now());let d=await r.json();if(d.status!=='ok')throw new Error(d.message||'API tidak aktif');setStatus('Koneksi berhasil. '+d.message, 'ok');$('statDb').textContent='Terhubung';$('dbHint').textContent='API merespons';}catch(e){setStatus('Tes koneksi gagal: '+e.message,'error');}}
+async function loadSheets(){try{setStatus('Memuat data dari Google Sheets…');let d=await apiGet();state.sekolah=d.sekolah||[];state.guru=d.guru||[];state.siswa=(d.siswa||[]).map(s=>({...s,nis:String(s.nis??''),nisn:String(s.nisn??'')}));state.mapel=normalizeMapel(d.mapel||[]);state.nilai=d.nilai||[];state.absensi=d.absensi||[];saveLocal();localStorage.setItem('erapor_guru',JSON.stringify(state.guru));localStorage.setItem('erapor_mapel',JSON.stringify(state.mapel));$('nilaiMapel').innerHTML=state.mapel.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;renderAll();if(currentUser?.role==='teacher'){const allowed=(currentUser.kelas_akses||'').split(',').filter(Boolean);['nilaiKelas','waliKelas','cetakKelas','filterKelas'].forEach(id=>{$(id).innerHTML=allowed.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');});const allowedSubjects=(currentUser.mapel_akses||'').split(',');$('nilaiMapel').innerHTML=state.mapel.filter(m=>allowedSubjects.includes(String(m.kode))).map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');$('refMapel').innerHTML=$('nilaiMapel').innerHTML;renderAll();}if($('newUserSubjects'))$('newUserSubjects').innerHTML=state.mapel.map(m=>`<option value="${esc(m.kode)}">${esc(m.nama)}</option>`).join('');if(currentUser?.role==='operator')loadUsers().catch(()=>{});setStatus(`Berhasil memuat database: ${state.siswa.length} siswa, ${state.guru.length} guru, ${state.mapel.length} mapel.`, 'ok');$('statDb').textContent='Terhubung';$('dbHint').textContent='Data dimuat dari Sheets';}catch(e){setStatus('Gagal memuat data: '+e.message,'error');}}
+async function syncAll(){try{if(!state.gasUrl)throw new Error('URL Apps Script belum diatur.');$('syncBtn').disabled=true;$('syncBtn').textContent='Menyimpan…';let schoolRows=state.sekolah.length?state.sekolah:[{npsn:'30100253',nama_sekolah:'SMPS Filadelfia Pemangkat',alamat:'Jl. Moh. Sohor Pemangkat',kabupaten:'Kabupaten Sambas',provinsi:'Kalimantan Barat',tahun_ajaran:'2026/2027',kepala_sekolah:'ROLIN, S.Th, S.Pd',waka_kurikulum:'A. SISWANTO, S.Pd.Kim'}];let mapelRows=state.mapel.map(m=>({kode:m.kode,kelompok:m.kelompok,nama:m.nama,cp:m.cp,tp1:(m.tp||[])[0]||m.tp1||'',tp2:(m.tp||[])[1]||m.tp2||'',tp3:(m.tp||[])[2]||m.tp3||''}));let results=[];for(let [name,rows,key] of (currentUser?.role==='operator'?[['Sekolah',schoolRows,'npsn'],['Guru_Wali',state.guru,'id_guru'],['Siswa',state.siswa.map(s=>({...s,id_siswa:s.id_siswa||`${s.kelas}_${s.nis}`})),'id_siswa'],['Mapel_CP_ATP',mapelRows,'kode'],['Nilai_Sumatif',state.nilai,'id_nilai'],['Absensi_Catatan',state.absensi,'id_absensi']]:[['Nilai_Sumatif',state.nilai,'id_nilai'],['Absensi_Catatan',state.absensi,'id_absensi']])){let r=await apiPost(name,rows,key);results.push(name+': '+(r.saved??rows.length));}alert('Sinkronisasi selesai. '+results.join(' | '));setStatus('Sinkronisasi selesai: '+results.join(' | '),'ok');}catch(e){alert('Sinkronisasi gagal: '+e.message);setStatus('Sinkronisasi gagal: '+e.message,'error');}finally{$('syncBtn').disabled=false;$('syncBtn').textContent=currentUser?.role==='operator'?'Simpan semua ke Sheets':'Simpan nilai & absensi';}}
+async function saveCPATP(){const m=state.mapel.find(x=>x.kode===$('refMapel').value);if(!m)return;const updated={...m,cp:$('editCP').value.trim(),tp:[$('editTP1').value.trim(),$('editTP2').value.trim(),$('editTP3').value.trim()].filter(Boolean)};const ix=state.mapel.findIndex(x=>x.kode===m.kode);state.mapel[ix]=updated;saveLocal();renderRef();try{await apiPost('Mapel_CP_ATP',[{kode:updated.kode,kelompok:updated.kelompok||'',nama:updated.nama,cp:updated.cp,tp1:updated.tp[0]||'',tp2:updated.tp[1]||'',tp3:updated.tp[2]||''}],'kode');$('cpSaveStatus').textContent=' Tersimpan di Google Sheets.';}catch(e){$('cpSaveStatus').textContent=' Tersimpan lokal; sinkronisasi gagal: '+e.message;}}
+async function previewPromotion(){const c=$('promoteFrom').value,a=$('promoteAction').value,n=state.siswa.filter(s=>String(s.kelas)===c).length;if(a==='archive'&&!c.startsWith('IX')){$('promoteStatus').textContent='Arsip lulusan hanya dapat dilakukan untuk kelas IX.';return;}if(a==='promote'&&c.startsWith('IX')){$('promoteStatus').textContent='Kelas IX tidak dapat dinaikkan. Pilih aksi arsip lulusan.';return;}$('promoteStatus').textContent=`Pratinjau: ${n} siswa dari ${c}. ${a==='archive'?'Akan dipindahkan ke Arsip_Siswa.':'Akan dinaikkan satu tingkat.'} Belum ada perubahan yang dilakukan.`;}
+async function runPromotion(){const c=$('promoteFrom').value,a=$('promoteAction').value,year=$('promoteYear').value.trim();if(!year){alert('Isi tahun ajaran/keterangan.');return;}const n=state.siswa.filter(s=>String(s.kelas)===c).length;if(!n){alert('Tidak ada siswa pada kelas tersebut.');return;}if(a==='archive'&&!c.startsWith('IX')){alert('Arsip lulusan hanya untuk kelas IX.');return;}if(a==='promote'&&c.startsWith('IX')){alert('Kelas IX harus diarsipkan, bukan dinaikkan.');return;}if(!confirm(`Konfirmasi: proses ${n} siswa kelas ${c}? Tindakan ini akan mengubah data di Google Sheets.`))return;try{$('runPromoteBtn').disabled=true;const d=await authPost({action:'promoteStudents',token:authToken,fromClass:c,actionType:a,year});$('promoteStatus').textContent=d.message;await loadSheets();await loadArchive();}catch(e){$('promoteStatus').textContent='Gagal: '+e.message;}finally{$('runPromoteBtn').disabled=false;}}
+async function loadArchive(){try{const d=await authPost({action:'listArchive',token:authToken});state.arsip=d.archive||[];$('archiveBody').innerHTML=state.arsip.length?state.arsip.map(s=>`<tr><td>${esc(s.nis)}</td><td>${esc(s.nisn)}</td><td>${esc(s.nama)}</td><td>${esc(s.kelas_terakhir)}</td><td>${esc(s.tahun_arsip)}</td><td>${esc(s.status_arsip)}</td></tr>`).join(''):'<tr><td colspan="6">Belum ada arsip.</td></tr>';}catch(e){$('archiveBody').innerHTML=`<tr><td colspan="6">${esc(e.message)}</td></tr>`;}}
+function exportArchive(){const rows=state.arsip;if(!rows.length){alert('Muat arsip terlebih dahulu.');return;}const cols=['nis','nisn','nama','kelas_terakhir','tahun_arsip','status_arsip'];const csv=[cols.join(','),...rows.map(r=>cols.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(','))].join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='Arsip_Siswa_SMPS_Filadelfia.csv';a.click();URL.revokeObjectURL(a.href);}
+$('saveCPBtn')?.addEventListener('click',saveCPATP);$('previewPromoteBtn')?.addEventListener('click',previewPromotion);$('runPromoteBtn')?.addEventListener('click',runPromotion);$('loadArchiveBtn')?.addEventListener('click',loadArchive);$('exportArchiveBtn')?.addEventListener('click',exportArchive);
 $('addSiswaBtn').onclick=()=>openSiswa();$('closeModal').onclick=closeSiswa;$('filterKelas').onchange=renderSiswa;$('nilaiKelas').onchange=renderNilai;$('nilaiMapel').onchange=renderNilai;$('waliKelas').onchange=renderWali;$('refMapel').onchange=renderRef;$('saveNilaiBtn').onclick=()=>{try{saveNilai()}catch(e){alert(e.message)}};$('saveWaliBtn').onclick=saveWali;$('cetakKelas').onchange=populateCetak;$('cetakSiswa').onchange=renderReport;$('tanggalRapor').onchange=renderReport;$('previewBtn').onclick=renderReport;$('printBtn').onclick=()=>window.print();$('semester').onchange=()=>{renderNilai();renderWali();renderReport();};$('csvBtn').onclick=()=>$('csvFile').click();$('csvFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;let rows=parseCsv(await f.text());let added=0;rows.forEach(s=>{let i=state.siswa.findIndex(x=>String(x.nis)===String(s.nis));if(i>=0)state.siswa[i]={...state.siswa[i],...s};else{state.siswa.push(s);added++;}});saveLocal();renderAll();alert(`Impor selesai. ${rows.length} baris diproses, ${added} siswa baru ditambahkan. Header CSV minimal: nis,nama,kelas.`);e.target.value='';};
 $('saveUrlBtn').onclick=()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);setStatus('URL tersimpan pada browser ini.','ok');};$('testBtn').onclick=async()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);await testConnection();};$('loadBtn').onclick=async()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);await loadSheets();};$('syncBtn').onclick=syncAll;
 
@@ -549,7 +613,73 @@ $('saveSignatureBtn').onclick=()=>{
   }catch(err){alert('Gagal menyimpan tanda tangan: '+err.message);}
 };
 
+
+function buildPrintDocument(reportMarkup,titleText){
+  const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titleText)}</title><style>
+  ${css}
+  body{background:#fff!important;margin:0;padding:0}
+  .report-cover,.report-biodata,.report{break-after:page;page-break-after:always}
+  .report:last-child{break-after:auto;page-break-after:auto}
+  @media print{@page{size:A4 portrait;margin:10mm}body{background:#fff!important}}
+  </style></head><body>${reportMarkup}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),700));<\/script></body></html>`;
+}
+$('bulkPrintBtn').onclick=()=>{
+  const kelas=$('cetakKelas').value;
+  const students=state.siswa.filter(x=>String(x.kelas)===String(kelas)).sort((a,b)=>String(a.nama).localeCompare(String(b.nama),'id'));
+  if(!students.length){alert('Tidak ada siswa pada kelas '+kelas+'.');return;}
+  const win=window.open('','_blank');
+  if(!win){alert('Popup diblokir. Izinkan pop-up untuk aplikasi e-Rapor lalu coba lagi.');return;}
+  const original=$('cetakSiswa').value;
+  let pages='';
+  try{
+    for(const st of students){
+      $('cetakSiswa').value=String(st.nis);
+      renderReport();
+      pages+=$('raporArea').innerHTML;
+    }
+  }catch(err){
+    win.close();
+    alert('Gagal menyiapkan rapor massal: '+err.message);
+    $('cetakSiswa').value=original;renderReport();return;
+  }
+  $('cetakSiswa').value=original;
+  renderReport();
+  win.document.open();
+  win.document.write(buildPrintDocument(pages,`Rapor Massal ${kelas} - SMPS Filadelfia Pemangkat`));
+  win.document.close();
+};
+function csvCell(value){
+  const v=String(value??'');
+  return '"'+v.replace(/"/g,'""')+'"';
+}
+$('ledgerBtn').onclick=()=>{
+  const kelas=$('cetakKelas').value;
+  const students=state.siswa.filter(x=>String(x.kelas)===String(kelas)).sort((a,b)=>String(a.nama).localeCompare(String(b.nama),'id'));
+  if(!students.length){alert('Tidak ada siswa pada kelas '+kelas+'.');return;}
+  const mapels=state.mapel;
+  const headers=['No','NIS','NISN','Nama Siswa','Kelas',...mapels.map(m=>m.nama),'Jumlah Nilai Terisi','Rata-rata Nilai','Sakit','Izin','Alpa'];
+  const rows=[headers];
+  students.forEach((st,i)=>{
+    const vals=mapels.map(m=>{
+      const r=findNilai(st.nis,m.kode);
+      return r.nilai_akhir===undefined||r.nilai_akhir===''?'':r.nilai_akhir;
+    });
+    const nums=vals.filter(v=>v!==''&&Number.isFinite(Number(v))).map(Number);
+    const abs=findWali(st.nis);
+    const avg=nums.length?(nums.reduce((a,b)=>a+b,0)/nums.length).toFixed(2):'';
+    rows.push([i+1,st.nis,st.nisn||'',st.nama,st.kelas,...vals,nums.length,avg,abs.sakit??0,abs.izin??0,abs.alpa??0]);
+  });
+  const csv='\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=`Leger_${kelas.replace(/[^a-zA-Z0-9.-]/g,'_')}_${sem().replace(/[^a-zA-Z0-9.-]/g,'_')}.csv`;
+  document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  alert(`Leger kelas ${kelas} berhasil dibuat. Periksa kelengkapan nilai sebelum digunakan sebagai dokumen resmi.`);
+};
+
 init();
+if(authToken){(async()=>{try{const d=await apiGet();await startAuthenticatedApp(d.currentUser);}catch(e){sessionStorage.removeItem('erapor_session_token');authToken='';}})();}
 </script>
 </body>
 </html>
