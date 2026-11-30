@@ -13,6 +13,114 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 @media(max-width:900px){.sidebar{width:205px}.stats{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:650px){.app{display:block}.sidebar{width:100%}.brand{padding:12px 16px}.school,.sidefoot{display:none}.nav{display:flex;overflow:auto;padding:8px}.nav button{white-space:nowrap;padding:8px 10px}.content{padding:12px}.top{padding:12px}.stats{grid-template-columns:repeat(2,1fr)}.modal-grid{grid-template-columns:1fr}.report{padding:18px}}
 @media print{body{background:white}.sidebar,.top,.no-print{display:none!important}.app,.main{display:block}.content{padding:0;overflow:visible}.panel{display:none!important}#tab-cetak{display:block!important}.report{max-width:none;min-height:0;padding:15mm;page-break-after:always}.report:last-child{page-break-after:auto}}
+
+/* Professional report layout */
+.report{max-width:900px;margin:0 auto;background:#fff;color:#172033;padding:34px 42px 30px;
+  border:1px solid #d8e0ea;box-shadow:0 8px 28px #0f294a12;font-family:Arial,Helvetica,sans-serif;
+  font-size:12px;line-height:1.5;min-height:1100px;position:relative}
+.report:before{content:"";position:absolute;top:0;left:0;right:0;height:7px;background:linear-gradient(90deg,#102b4e 0%,#1d4ed8 72%,#c9a646 72%,#c9a646 100%)}
+.report-head{display:grid;grid-template-columns:62px 1fr auto;gap:15px;align-items:center;padding:8px 0 18px;border-bottom:3px double #b8c5d5}
+.report-emblem{width:58px;height:58px;border:2px solid #18365c;border-radius:50%;display:grid;place-items:center;color:#18365c;font-weight:800;font-size:18px;letter-spacing:-1px}
+.report-school h2{font:800 18px Arial,sans-serif;letter-spacing:.5px;margin:0 0 3px;text-align:left;color:#102b4e}
+.report-school p{margin:2px 0;color:#526174;font-size:10px}
+.report-tag{border:1px solid #c9a646;color:#8b6a19;padding:6px 9px;border-radius:4px;font-size:9px;font-weight:800;letter-spacing:1px;text-align:center}
+.report-title{text-align:center;padding:17px 0 13px}
+.report-title h3{font:800 15px Arial,sans-serif;letter-spacing:.7px;margin:0 0 4px;color:#172b45}
+.report-title p{margin:0;color:#64748b;font-size:11px}
+.report-meta{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:0 0 14px;padding:8px 11px;background:#f2f6fb;border:1px solid #dce5ef;border-radius:5px}
+.report-meta strong{color:#17365d}
+.report-section{margin-top:15px}
+.report-section-title{display:flex;align-items:center;gap:9px;margin:0 0 8px;padding-bottom:6px;border-bottom:1px solid #cbd5e1;color:#17365d;font:800 11px Arial,sans-serif;letter-spacing:.65px;text-transform:uppercase}
+.report-section-title span{width:23px;height:23px;border-radius:5px;background:#17365d;color:#fff;display:grid;place-items:center;font-size:10px}
+.report-identity{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;border:1px solid #dce5ef;border-radius:6px;padding:10px 13px}
+.report-identity .item{display:grid;grid-template-columns:112px 1fr;gap:8px;padding:5px 0;border-bottom:1px dotted #d7e0ea}
+.report-identity .item:nth-last-child(-n+2){border-bottom:0}
+.report-identity label{color:#64748b;font-size:10px}
+.report-identity b{font-size:11px;font-weight:700;color:#1e293b}
+.report table{width:100%;border-collapse:collapse;font:10.5px Arial,sans-serif;margin:0}
+.report th{background:#eaf0f7;color:#18365c;text-transform:uppercase;font-size:9px;letter-spacing:.35px;padding:9px 8px;border:1px solid #d5dfeb;text-align:left}
+.report td{padding:8px;border:1px solid #e0e7ef;vertical-align:top;line-height:1.4}
+.report tbody tr:nth-child(even){background:#fafbfd}
+.report .score-cell{text-align:center;font-weight:800;font-size:12px;color:#17365d;white-space:nowrap}
+.report .score-empty{color:#94a3b8;font-weight:500}
+.report-attendance{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.report-att-card{border:1px solid #dce5ef;border-radius:6px;padding:10px 12px;background:#fbfcfe}
+.report-att-card label{display:block;color:#64748b;font-size:9px;text-transform:uppercase;letter-spacing:.6px;font-weight:700}
+.report-att-card strong{display:block;font-size:21px;color:#17365d;margin-top:2px}
+.report-note-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.report-note{border:1px solid #dce5ef;border-radius:6px;padding:10px 12px;min-height:55px}
+.report-note label{display:block;color:#64748b;font-size:9px;text-transform:uppercase;font-weight:700;letter-spacing:.5px;margin-bottom:4px}
+.report-note strong{font-size:11px;font-weight:600}
+.report-sign{display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px;margin-top:38px;text-align:center;font-size:10px;color:#334155}
+.report-sign .sign-space{height:58px}
+.report-sign b{color:#172b45;text-decoration:underline;text-underline-offset:3px}
+.report-footer{border-top:1px solid #dce5ef;margin-top:22px;padding-top:7px;display:flex;justify-content:space-between;color:#94a3b8;font-size:8px}
+@media print{
+ @page{size:A4 portrait;margin:12mm}
+ body{background:#fff!important}
+ .report{width:100%;max-width:none;min-height:0;margin:0;padding:22px 24px;border:0;box-shadow:none;page-break-after:always}
+ .report:last-child{page-break-after:auto}
+ .report:before{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .report th,.report-att-card,.report-meta,.report-identity,.report-note,.report-emblem,.report-tag,.report-section-title span{
+   -webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media(max-width:650px){
+ .report{padding:25px 16px;min-height:0}
+ .report-head{grid-template-columns:48px 1fr}.report-emblem{width:44px;height:44px}.report-tag{display:none}
+ .report-identity{grid-template-columns:1fr}.report-identity .item:nth-last-child(-n+2){border-bottom:1px dotted #d7e0ea}
+ .report-sign{gap:5px}.report-sign .sign-space{height:42px}
+}
+
+
+.report-upload-tools{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) 90px;gap:14px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0}
+.report-upload-preview{height:104px;border:1px dashed #94a3b8;border-radius:8px;display:grid;place-items:center;overflow:hidden;background:#f8fafc;color:#64748b;font-size:10px;text-align:center;padding:5px}
+.report-upload-preview img{max-width:100%;max-height:100%;object-fit:cover;display:none}
+.report-cover,.report-biodata{width:100%;max-width:900px;min-height:273mm;margin:0 auto 18px;background:#fff;color:#172033;border:1px solid #d8e0ea;box-shadow:0 8px 28px #0f294a12;position:relative;overflow:hidden}
+.report-cover{padding:24mm 20mm;display:flex;flex-direction:column;align-items:center;text-align:center;justify-content:space-between}
+.report-cover:before,.report-biodata:before{content:"";position:absolute;top:0;left:0;right:0;height:8px;background:linear-gradient(90deg,#102b4e 0%,#1d4ed8 72%,#c9a646 72%,#c9a646 100%)}
+.cover-logo{width:112px;height:112px;border:3px solid #17365d;border-radius:50%;display:grid;place-items:center;overflow:hidden;background:#f8fafc;color:#17365d;font:bold 28px Arial,sans-serif;margin:12px auto 22px}
+.cover-logo img{width:100%;height:100%;object-fit:contain}
+.cover-school{font:800 21px Arial,sans-serif;letter-spacing:1px;color:#102b4e;margin:0}
+.cover-school-sub{font:12px Arial,sans-serif;color:#64748b;margin:7px 0}
+.cover-rule{width:75%;height:3px;background:linear-gradient(90deg,#17365d,#c9a646);margin:22px auto}
+.cover-title{font:800 23px Arial,sans-serif;letter-spacing:1.4px;color:#102b4e;margin:0 0 8px}
+.cover-subtitle{font:13px Arial,sans-serif;color:#475569}
+.cover-photo{width:38mm;height:50mm;border:2px solid #cbd5e1;border-radius:5px;overflow:hidden;margin:18px auto 12px;background:#f1f5f9;display:grid;place-items:center;color:#94a3b8;font:11px Arial,sans-serif}
+.cover-photo img{width:100%;height:100%;object-fit:cover}
+.cover-student{font:700 17px Arial,sans-serif;color:#172b45;margin:8px 0 4px}
+.cover-class{font:13px Arial,sans-serif;color:#475569}
+.cover-bottom{width:100%;border-top:1px solid #d7e0ea;padding-top:12px;color:#64748b;font:11px Arial,sans-serif}
+.report-biodata{padding:20mm 18mm;font-family:Arial,sans-serif}
+.biodata-heading{text-align:center;color:#17365d;font:bold 17px Arial,sans-serif;letter-spacing:.8px;margin:12px 0 20px}
+.biodata-layout{display:grid;grid-template-columns:1fr 42mm;gap:18px;align-items:start}
+.biodata-photo{width:35mm;height:46mm;border:1px solid #cbd5e1;display:grid;place-items:center;background:#f8fafc;overflow:hidden;color:#94a3b8;font-size:10px}
+.biodata-photo img{width:100%;height:100%;object-fit:cover}
+.biodata-table{width:100%;border-collapse:collapse;font:11px Arial,sans-serif}
+.biodata-table th{background:#eaf0f7;color:#17365d;text-align:left;padding:8px;border:1px solid #d5dfeb}
+.biodata-table td{padding:8px;border:1px solid #e0e7ef;vertical-align:top}
+.biodata-table td:first-child{width:36%;color:#64748b}
+.biodata-note{margin-top:18px;padding:12px;border:1px solid #dce5ef;border-radius:5px;color:#475569;font-size:10px;line-height:1.6}
+.report-cover,.report-biodata{page-break-after:always;break-after:page}
+@media print{
+ @page{size:A4 portrait;margin:10mm}
+ .report-upload-tools{display:none!important}
+ .report-cover,.report-biodata{width:100%;max-width:none;min-height:277mm;margin:0;border:0;box-shadow:none;page-break-after:always;break-after:page;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .report-cover{padding:18mm 16mm}
+ .report-biodata{padding:16mm 14mm}
+ .report{width:100%;max-width:none;margin:0;border:0;box-shadow:none;min-height:0;page-break-after:always}
+}
+@media(max-width:650px){.report-upload-tools{grid-template-columns:1fr 1fr}.report-upload-preview{grid-column:1/-1;width:90px}}
+
+.signature-draw-tools{grid-column:1/-1;border:1px solid #dbe3ec;border-radius:9px;padding:12px;background:#f8fafc;display:grid;gap:8px}
+.signature-draw-tools label{font-size:12px;font-weight:700;color:#334155}
+#signatureCanvas{width:100%;height:150px;border:1px dashed #94a3b8;border-radius:7px;background:#fff;touch-action:none;cursor:crosshair}
+.signature-draw-tools .row{justify-content:flex-end}
+.report-sign{display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px;margin-top:38px;text-align:center;font-size:10px;color:#334155}
+.report-sign .sign-space{height:66px;position:relative;display:flex;align-items:center;justify-content:center}
+.report-sign .sign-space img.signature-img{max-width:145px;max-height:58px;object-fit:contain;position:absolute;bottom:0}
+.report-sign .sign-space img.stamp-img{width:76px;height:76px;object-fit:contain;position:absolute;right:2px;top:-12px;opacity:.88}
+.report-sign .sign-space .signature-img.wali{max-width:135px}
+@media print{.signature-draw-tools{display:none!important}}
 </style>
 </head>
 <body>
@@ -88,6 +196,21 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
 <section class="panel" id="tab-cetak">
   <div class="card no-print">
     <div class="row"><div class="field"><label>Kelas</label><select id="cetakKelas"></select></div><div class="field"><label>Peserta Didik</label><select id="cetakSiswa"></select></div><div class="field"><label>Tanggal rapor</label><input id="tanggalRapor" value="Pemangkat, 19 Desember 2026"></div><button id="previewBtn">Tampilkan Rapor</button><button class="green" id="printBtn">Cetak / Simpan PDF</button></div>
+    <div class="report-upload-tools">
+      <div class="field"><label>Foto profil peserta didik</label><input id="photoUpload" type="file" accept="image/*"><small class="muted">Foto otomatis diperkecil dan disimpan pada data siswa.</small></div>
+      <div class="field"><label>Logo resmi sekolah</label><input id="logoUpload" type="file" accept="image/*"><small class="muted">Unggah sekali; digunakan pada sampul rapor kelas VII.</small></div>
+      <div class="report-upload-preview"><img id="photoPreview" alt="Pratinjau foto siswa"><span id="photoPlaceholder">Belum ada foto siswa</span></div>
+      <div class="field"><label>Unggah tanda tangan kepala sekolah</label><input id="principalSignUpload" type="file" accept="image/*"><small class="muted">PNG transparan disarankan.</small></div>
+      <div class="field"><label>Unggah tanda tangan wali kelas</label><input id="waliSignUpload" type="file" accept="image/*"><small class="muted">Mengikuti kelas siswa yang dipilih.</small></div>
+      <div class="field"><label>Unggah stempel sekolah</label><input id="stampUpload" type="file" accept="image/*"><small class="muted">PNG transparan disarankan.</small></div>
+      <div class="signature-draw-tools">
+        <label for="signatureRole">Atau gores tanda tangan langsung</label>
+        <select id="signatureRole" class="control"><option value="principal">Kepala Sekolah</option><option value="wali">Wali Kelas</option></select>
+        <canvas id="signatureCanvas" width="720" height="190" aria-label="Area gores tanda tangan"></canvas>
+        <div class="row"><button type="button" class="secondary" id="clearSignatureBtn">Hapus Goresan</button><button type="button" class="green" id="saveSignatureBtn">Simpan Tanda Tangan</button></div>
+        <small class="muted">Gunakan mouse, touchpad, atau layar sentuh. Tanda tangan disimpan pada browser ini.</small>
+      </div>
+    </div>
   </div>
   <div id="raporArea"></div>
 </section>
@@ -115,7 +238,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-
    <div class="field"><label>Jenis kelamin</label><select name="jk"><option value="L">Laki-laki</option><option value="P">Perempuan</option></select></div><div class="field"><label>Agama</label><input name="agama"></div>
    <div class="field"><label>Tempat lahir</label><input name="tempat_lahir"></div><div class="field"><label>Tanggal lahir</label><input name="tgl_lahir" type="date"></div>
    <div class="field"><label>Sekolah asal</label><input name="sekolah_asal"></div><div class="field"><label>Nama ayah</label><input name="ayah"></div>
-   <div class="field"><label>Nama ibu</label><input name="ibu"></div><div class="field"><label>Alamat</label><input name="alamat"></div>
+   <div class="field"><label>Nama ibu</label><input name="ibu"></div><div class="field"><label>Nama wali (jika ada)</label><input name="nama_wali"></div><div class="field"><label>No. HP orang tua/wali</label><input name="no_hp_ortu" inputmode="tel"></div><div class="field"><label>Alamat lengkap</label><input name="alamat"></div>
   </div><div class="row" style="justify-content:flex-end;margin-top:16px"><button type="submit">Simpan Siswa</button></div></form>
  </div>
 </div>
@@ -185,7 +308,120 @@ function closeSiswa(){$('siswaModal').classList.add('hidden');}
 function deleteSiswa(nis){if(!confirm('Hapus siswa NIS '+nis+'? Data nilai dan absensi terkait tidak otomatis dihapus.'))return;state.siswa=state.siswa.filter(s=>String(s.nis)!==String(nis));saveLocal();renderAll();}
 $('siswaForm').addEventListener('submit',e=>{e.preventDefault();let o=Object.fromEntries(new FormData(e.target).entries());if(!o.nis||!o.nama)return;let ix=state.siswa.findIndex(s=>String(s.nis)===String(o.nis));if(ix>=0)state.siswa[ix]={...state.siswa[ix],...o};else state.siswa.push(o);saveLocal();closeSiswa();renderAll();});
 function populateCetak(){let k=$('cetakKelas').value||CLASSES[0];let old=$('cetakSiswa').value;let arr=state.siswa.filter(s=>s.kelas===k);$('cetakSiswa').innerHTML=arr.map(s=>`<option value="${esc(s.nis)}">${esc(s.nama)} (${esc(s.nis)})</option>`).join('');if(arr.some(s=>String(s.nis)===old))$('cetakSiswa').value=old;renderReport();}
-function renderReport(){let s=studentByNis($('cetakSiswa').value);if(!s){$('raporArea').innerHTML='<div class="card">Pilih siswa yang tersedia.</div>';return;}let mrows=state.mapel.map(m=>{let r=findNilai(s.nis,m.kode);return `<tr><td>${esc(m.nama)}</td><td style="text-align:center">${r.nilai_akhir??'—'}</td><td>${esc(r.deskripsi||'Belum ada deskripsi nilai.')}</td></tr>`}).join('');let w=findWali(s.nis);let wali=state.guru.find(g=>g.kelas_wali===s.kelas)?.nama_guru||WALI_DEFAULT[s.kelas]||'—';$('raporArea').innerHTML=`<div class="report"><h2>SMPS FILADELFIA PEMANGKAT</h2><h3>LAPORAN HASIL BELAJAR PESERTA DIDIK</h3><h3>TAHUN AJARAN 2026/2027</h3><hr><p><b>Nama:</b> ${esc(s.nama)} &nbsp; <b>NIS:</b> ${esc(s.nis)} &nbsp; <b>NISN:</b> ${esc(s.nisn)}</p><p><b>Kelas:</b> ${esc(s.kelas)} &nbsp; <b>Semester:</b> ${esc(sem())}</p><p><b>Tempat/Tanggal Lahir:</b> ${esc(s.tempat_lahir)}, ${esc(s.tgl_lahir)} &nbsp; <b>Agama:</b> ${esc(s.agama)}</p><h3 style="margin:20px 0 8px">A. HASIL BELAJAR</h3><table><thead><tr><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Deskripsi Capaian Kompetensi</th></tr></thead><tbody>${mrows}</tbody></table><h3 style="margin:20px 0 8px">B. KEHADIRAN</h3><table><tr><th>Sakit</th><th>Izin</th><th>Alpa</th></tr><tr><td>${w.sakit??0}</td><td>${w.izin??0}</td><td>${w.alpa??0}</td></tr></table><h3 style="margin:20px 0 8px">C. EKSTRAKURIKULER & CATATAN</h3><p>Ekstrakurikuler: ${esc(w.ekskul||'—')} | Predikat: ${esc(w.predikat_ekskul||'—')}</p><p>Catatan wali kelas: ${esc(w.catatan_wali||'—')}</p><div class="report-sign"><div>Orang Tua/Wali<br><br><br>(............................)</div><div>${esc($('tanggalRapor').value)}<br>Wali Kelas ${esc(s.kelas)}<br><br><br><b><u>${esc(wali)}</u></b></div></div><p style="margin-top:40px;text-align:center">Mengetahui,<br>Kepala SMPS Filadelfia Pemangkat<br><br><br><b><u>ROLIN, S.Th, S.Pd</u></b></p></div>`;}
+function renderReport(){
+  let st=studentByNis($('cetakSiswa').value);
+  if(!st){$('raporArea').innerHTML='<div class="card">Pilih siswa yang tersedia.</div>';return;}
+  const w=findWali(st.nis);
+  const wali=state.guru.find(g=>g.kelas_wali===st.kelas)?.nama_guru||WALI_DEFAULT[st.kelas]||'—';
+  const school=state.sekolah[0]||{};
+  const schoolName=school.nama_sekolah||'SMPS FILADELFIA PEMANGKAT';
+  const schoolAddress=school.alamat||'Jl. Moh. Sohor, Pemangkat, Kabupaten Sambas, Kalimantan Barat';
+  const npsn=school.npsn||'30100253';
+  const year=school.tahun_ajaran||'2026/2027';
+  const principal=school.kepala_sekolah||'ROLIN, S.Th, S.Pd';
+  const dateText=$('tanggalRapor').value||'Pemangkat';
+  const photo=st.foto_profil||'';
+  const logo=localStorage.getItem('erapor_logo_sekolah')||'';
+  const principalSignature=localStorage.getItem('erapor_ttd_kepala')||'';
+  const waliSignature=localStorage.getItem('erapor_ttd_wali_'+String(st.kelas||'').replace(/[^a-zA-Z0-9]/g,'_'))||'';
+  const schoolStamp=localStorage.getItem('erapor_stempel_sekolah')||'';
+  const photoMarkup=photo?`<img src="${photo}" alt="Foto ${esc(st.nama)}">`:'<span>Foto peserta didik</span>';
+  const logoMarkup=logo?`<img src="${logo}" alt="Logo sekolah">`:'<span>SF</span>';
+  const scoreRows=state.mapel.map((m,i)=>{
+    const r=findNilai(st.nis,m.kode);
+    const score=(r.nilai_akhir!==undefined&&r.nilai_akhir!=='')?esc(r.nilai_akhir):'<span class="score-empty">—</span>';
+    return `<tr><td style="width:28px;text-align:center">${i+1}</td><td style="width:190px"><b>${esc(m.nama)}</b></td><td class="score-cell" style="width:75px">${score}</td><td>${esc(r.deskripsi||'Belum ada deskripsi capaian pembelajaran.')}</td></tr>`;
+  }).join('');
+  const birth=[st.tempat_lahir,st.tgl_lahir].filter(Boolean).join(', ')||'—';
+  const fullAddress=st.alamat||'—';
+  const isGradeSeven=String(st.kelas||'').toUpperCase().startsWith('VII');
+  const cover=isGradeSeven?`
+    <div class="report-cover">
+      <div>
+        <div class="cover-logo">${logoMarkup}</div>
+        <h1 class="cover-school">${esc(schoolName.toUpperCase())}</h1>
+        <p class="cover-school-sub">${esc(schoolAddress)}<br>NPSN ${esc(npsn)}</p>
+        <div class="cover-rule"></div>
+        <h2 class="cover-title">BUKU LAPORAN HASIL BELAJAR</h2>
+        <div class="cover-subtitle">PESERTA DIDIK SEKOLAH MENENGAH PERTAMA</div>
+      </div>
+      <div>
+        <div class="cover-photo">${photoMarkup}</div>
+        <div class="cover-student">${esc(st.nama)}</div>
+        <div class="cover-class">NIS ${esc(st.nis)} &nbsp; • &nbsp; KELAS ${esc(st.kelas)}</div>
+      </div>
+      <div class="cover-bottom">
+        <b>TAHUN AJARAN ${esc(year)}</b><br>
+        SEMESTER ${esc(sem())}<br>
+        PEMANGKAT
+      </div>
+    </div>
+    <div class="report-biodata">
+      <h2 class="biodata-heading">BIODATA PESERTA DIDIK</h2>
+      <div class="biodata-layout">
+        <table class="biodata-table">
+          <tr><th colspan="2">A. IDENTITAS PESERTA DIDIK</th></tr>
+          <tr><td>Nama lengkap</td><td><b>${esc(st.nama)}</b></td></tr>
+          <tr><td>NIS</td><td>${esc(st.nis||'—')}</td></tr>
+          <tr><td>NISN</td><td>${esc(st.nisn||'—')}</td></tr>
+          <tr><td>Kelas / Rombel</td><td>${esc(st.kelas||'—')}</td></tr>
+          <tr><td>Jenis kelamin</td><td>${esc(st.jk||'—')}</td></tr>
+          <tr><td>Tempat, tanggal lahir</td><td>${esc(birth)}</td></tr>
+          <tr><td>Agama</td><td>${esc(st.agama||'—')}</td></tr>
+          <tr><td>Sekolah asal</td><td>${esc(st.sekolah_asal||'—')}</td></tr>
+          <tr><td>Alamat lengkap</td><td>${esc(fullAddress)}</td></tr>
+          <tr><th colspan="2">B. IDENTITAS ORANG TUA / WALI</th></tr>
+          <tr><td>Nama ayah</td><td>${esc(st.ayah||'—')}</td></tr>
+          <tr><td>Nama ibu</td><td>${esc(st.ibu||'—')}</td></tr>
+          <tr><td>Nama wali</td><td>${esc(st.nama_wali||'—')}</td></tr>
+          <tr><td>Kontak orang tua/wali</td><td>${esc(st.no_hp_ortu||'—')}</td></tr>
+          <tr><th colspan="2">C. DATA SEKOLAH</th></tr>
+          <tr><td>Nama sekolah</td><td>${esc(schoolName)}</td></tr>
+          <tr><td>NPSN</td><td>${esc(npsn)}</td></tr>
+          <tr><td>Tahun ajaran</td><td>${esc(year)}</td></tr>
+          <tr><td>Wali kelas</td><td>${esc(wali)}</td></tr>
+        </table>
+        <div class="biodata-photo">${photoMarkup}</div>
+      </div>
+      <div class="biodata-note">Biodata ini disusun berdasarkan data peserta didik yang tercatat pada administrasi sekolah. Jika terdapat data yang belum lengkap atau perlu diperbaiki, silakan perbarui melalui menu Data Siswa & Guru sebelum rapor dicetak.</div>
+      <div class="report-footer"><span>${esc(schoolName)} • NPSN ${esc(npsn)}</span><span>Biodata peserta didik • ${esc(year)}</span></div>
+    </div>`:'';
+  $('raporArea').innerHTML=`
+  ${cover}
+  <div class="report">
+    <div class="report-head">
+      <div class="report-emblem">${logo?`<img src="${logo}" alt="Logo sekolah" style="width:100%;height:100%;object-fit:contain">`:'SF'}</div>
+      <div class="report-school"><h2>${esc(schoolName.toUpperCase())}</h2><p>${esc(schoolAddress)}</p><p>NPSN: ${esc(npsn)} &nbsp; • &nbsp; Laporan Hasil Belajar Peserta Didik</p></div>
+      <div class="report-tag">DOKUMEN<br>HASIL BELAJAR</div>
+    </div>
+    <div class="report-title"><h3>LAPORAN HASIL BELAJAR PESERTA DIDIK</h3><p>Tahun Ajaran ${esc(year)} &nbsp; | &nbsp; Semester ${esc(sem())}</p></div>
+    <div class="report-meta"><span><strong>KELAS ${esc(st.kelas)}</strong></span><span><strong>SEMESTER ${esc(sem())}</strong></span><span><strong>TA ${esc(year)}</strong></span></div>
+    <section class="report-section"><h4 class="report-section-title"><span>01</span> Identitas Peserta Didik</h4>
+      <div class="report-identity">
+        <div class="item"><label>Nama lengkap</label><b>${esc(st.nama)}</b></div><div class="item"><label>NIS / NISN</label><b>${esc(st.nis)} / ${esc(st.nisn||'—')}</b></div>
+        <div class="item"><label>Kelas</label><b>${esc(st.kelas)}</b></div><div class="item"><label>Jenis kelamin</label><b>${esc(st.jk||'—')}</b></div>
+        <div class="item"><label>Tempat, tanggal lahir</label><b>${esc(birth)}</b></div><div class="item"><label>Agama</label><b>${esc(st.agama||'—')}</b></div>
+        <div class="item"><label>Nama orang tua</label><b>${esc([st.ayah,st.ibu].filter(Boolean).join(' / ')||'—')}</b></div><div class="item"><label>Sekolah asal</label><b>${esc(st.sekolah_asal||'—')}</b></div>
+      </div>
+    </section>
+    <section class="report-section"><h4 class="report-section-title"><span>02</span> Hasil Belajar</h4>
+      <table><thead><tr><th style="width:28px">No.</th><th>Mata Pelajaran</th><th style="text-align:center">Nilai Akhir</th><th>Deskripsi Capaian Pembelajaran</th></tr></thead><tbody>${scoreRows}</tbody></table>
+    </section>
+    <section class="report-section"><h4 class="report-section-title"><span>03</span> Kehadiran</h4>
+      <div class="report-attendance"><div class="report-att-card"><label>Sakit</label><strong>${esc(w.sakit??0)}</strong><small>hari</small></div><div class="report-att-card"><label>Izin</label><strong>${esc(w.izin??0)}</strong><small>hari</small></div><div class="report-att-card"><label>Tanpa keterangan</label><strong>${esc(w.alpa??0)}</strong><small>hari</small></div></div>
+    </section>
+    <section class="report-section"><h4 class="report-section-title"><span>04</span> Ekstrakurikuler dan Catatan</h4>
+      <div class="report-note-grid"><div class="report-note"><label>Ekstrakurikuler</label><strong>${esc(w.ekskul||'—')}</strong></div><div class="report-note"><label>Predikat</label><strong>${esc(w.predikat_ekskul||'—')}</strong></div><div class="report-note" style="grid-column:1/-1"><label>Catatan wali kelas</label><strong>${esc(w.catatan_wali||'—')}</strong></div></div>
+    </section>
+    <div class="report-sign">
+      <div>Orang Tua / Wali<div class="sign-space"></div><b>(................................)</b></div>
+      <div>${esc(dateText)}<br>Wali Kelas ${esc(st.kelas)}<div class="sign-space">${waliSignature?`<img class="signature-img wali" src="${waliSignature}" alt="Tanda tangan wali kelas">`:''}</div><b>${esc(wali)}</b></div>
+      <div>Mengetahui,<br>Kepala Sekolah<div class="sign-space">${principalSignature?`<img class="signature-img" src="${principalSignature}" alt="Tanda tangan kepala sekolah">`:''}${schoolStamp?`<img class="stamp-img" src="${schoolStamp}" alt="Stempel sekolah">`:''}</div><b>${esc(principal)}</b></div>
+    </div>
+    <div class="report-footer"><span>${esc(schoolName)} • NPSN ${esc(npsn)}</span><span>Dokumen laporan hasil belajar • ${esc(year)}</span></div>
+  </div>`;
+  updatePhotoPreview(st);
+}
 function parseCsv(text){let rows=[],row=[],v='',q=false;for(let i=0;i<text.length;i++){let c=text[i];if(c==='"'&&q&&text[i+1]==='"'){v+='"';i++;}else if(c==='"')q=!q;else if(c===','&&!q){row.push(v);v='';}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&text[i+1]==='\n')i++;row.push(v);if(row.some(x=>x.trim()))rows.push(row);row=[];v='';}else v+=c;}row.push(v);if(row.some(x=>x.trim()))rows.push(row);if(!rows.length)return[];let headers=rows.shift().map(h=>h.trim().toLowerCase());return rows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,(r[i]||'').trim()]))).filter(x=>x.nis&&x.nama);}
 async function apiGet(){let url=state.gasUrl.trim();if(!url)throw new Error('URL Web App belum diisi.');let res=await fetch(url+'?action=loadAll&ts='+Date.now(),{method:'GET',redirect:'follow'});if(!res.ok)throw new Error('HTTP '+res.status);let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Respons API tidak valid.');return data;}
 async function apiPost(sheetName,rows,keyField){if(!rows.length)return {saved:0};let res=await fetch(state.gasUrl.trim(),{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({sheetName,rows,keyField})});if(!res.ok)throw new Error('Gagal menyimpan '+sheetName+' (HTTP '+res.status+').');let data=await res.json();if(data.status!=='success')throw new Error(data.message||'Gagal menyimpan '+sheetName);return data;}
@@ -195,6 +431,124 @@ async function loadSheets(){try{setStatus('Memuat data dari Google Sheets…');l
 async function syncAll(){try{if(!state.gasUrl)throw new Error('URL Apps Script belum diatur.');$('syncBtn').disabled=true;$('syncBtn').textContent='Menyimpan…';let schoolRows=state.sekolah.length?state.sekolah:[{npsn:'30100253',nama_sekolah:'SMPS Filadelfia Pemangkat',alamat:'Jl. Moh. Sohor Pemangkat',kabupaten:'Kabupaten Sambas',provinsi:'Kalimantan Barat',tahun_ajaran:'2026/2027',kepala_sekolah:'ROLIN, S.Th, S.Pd',waka_kurikulum:'A. SISWANTO, S.Pd.Kim'}];let mapelRows=state.mapel.map(m=>({kode:m.kode,kelompok:m.kelompok,nama:m.nama,cp:m.cp,tp1:(m.tp||[])[0]||m.tp1||'',tp2:(m.tp||[])[1]||m.tp2||'',tp3:(m.tp||[])[2]||m.tp3||''}));let results=[];for(let [name,rows,key] of [['Sekolah',schoolRows,'npsn'],['Guru_Wali',state.guru,'id_guru'],['Siswa',state.siswa.map(s=>({...s,id_siswa:s.id_siswa||`${s.kelas}_${s.nis}`})),'id_siswa'],['Mapel_CP_ATP',mapelRows,'kode'],['Nilai_Sumatif',state.nilai,'id_nilai'],['Absensi_Catatan',state.absensi,'id_absensi']]){let r=await apiPost(name,rows,key);results.push(name+': '+(r.saved??rows.length));}alert('Sinkronisasi selesai. '+results.join(' | '));setStatus('Sinkronisasi selesai: '+results.join(' | '),'ok');}catch(e){alert('Sinkronisasi gagal: '+e.message);setStatus('Sinkronisasi gagal: '+e.message,'error');}finally{$('syncBtn').disabled=false;$('syncBtn').textContent='Simpan semua ke Sheets';}}
 $('addSiswaBtn').onclick=()=>openSiswa();$('closeModal').onclick=closeSiswa;$('filterKelas').onchange=renderSiswa;$('nilaiKelas').onchange=renderNilai;$('nilaiMapel').onchange=renderNilai;$('waliKelas').onchange=renderWali;$('refMapel').onchange=renderRef;$('saveNilaiBtn').onclick=()=>{try{saveNilai()}catch(e){alert(e.message)}};$('saveWaliBtn').onclick=saveWali;$('cetakKelas').onchange=populateCetak;$('cetakSiswa').onchange=renderReport;$('tanggalRapor').onchange=renderReport;$('previewBtn').onclick=renderReport;$('printBtn').onclick=()=>window.print();$('semester').onchange=()=>{renderNilai();renderWali();renderReport();};$('csvBtn').onclick=()=>$('csvFile').click();$('csvFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;let rows=parseCsv(await f.text());let added=0;rows.forEach(s=>{let i=state.siswa.findIndex(x=>String(x.nis)===String(s.nis));if(i>=0)state.siswa[i]={...state.siswa[i],...s};else{state.siswa.push(s);added++;}});saveLocal();renderAll();alert(`Impor selesai. ${rows.length} baris diproses, ${added} siswa baru ditambahkan. Header CSV minimal: nis,nama,kelas.`);e.target.value='';};
 $('saveUrlBtn').onclick=()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);setStatus('URL tersimpan pada browser ini.','ok');};$('testBtn').onclick=async()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);await testConnection();};$('loadBtn').onclick=async()=>{state.gasUrl=$('gasUrl').value.trim();localStorage.setItem('erapor_gas_url',state.gasUrl);await loadSheets();};$('syncBtn').onclick=syncAll;
+
+function updatePhotoPreview(st){
+  const img=$('photoPreview'), placeholder=$('photoPlaceholder');
+  if(!img||!placeholder)return;
+  if(st&&st.foto_profil){img.src=st.foto_profil;img.style.display='block';placeholder.style.display='none';}
+  else{img.removeAttribute('src');img.style.display='none';placeholder.style.display='block';}
+}
+function imageFileToDataUrl(file,maxW,maxH,quality){
+  return new Promise((resolve,reject)=>{
+    if(!file||!file.type||!file.type.startsWith('image/')){reject(new Error('Pilih file gambar yang valid.'));return;}
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error('Gagal membaca file gambar.'));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error('File gambar tidak dapat dibuka.'));
+      img.onload=()=>{
+        const ratio=Math.min(1,maxW/img.width,maxH/img.height);
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(img.width*ratio));
+        canvas.height=Math.max(1,Math.round(img.height*ratio));
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        resolve(canvas.toDataURL('image/jpeg',quality));
+      };
+      img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+$('photoUpload').addEventListener('change',async e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  const st=studentByNis($('cetakSiswa').value);
+  if(!st){alert('Pilih peserta didik terlebih dahulu.');e.target.value='';return;}
+  try{
+    st.foto_profil=await imageFileToDataUrl(file,300,400,0.48);
+    saveLocal();renderReport();
+    alert('Foto profil tersimpan pada data siswa di browser. Klik “Simpan semua ke Sheets” agar foto ikut disimpan ke Google Sheets.');
+  }catch(err){alert(err.message);}
+  e.target.value='';
+});
+$('logoUpload').addEventListener('change',async e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  try{
+    const data=await imageFileToDataUrl(file,320,320,0.72);
+    localStorage.setItem('erapor_logo_sekolah',data);
+    renderReport();
+    alert('Logo sekolah tersimpan pada browser ini dan akan digunakan pada sampul kelas VII.');
+  }catch(err){alert(err.message);}
+  e.target.value='';
+});
+
+
+function uploadImageToStorage(inputId,storageKey,maxW=600,maxH=300,quality=0.72){
+  $(inputId).addEventListener('change',async e=>{
+    const file=e.target.files&&e.target.files[0];if(!file)return;
+    try{
+      const data=await imageFileToDataUrl(file,maxW,maxH,quality);
+      localStorage.setItem(storageKey,data);
+      renderReport();
+      alert('Gambar berhasil disimpan pada browser ini.');
+    }catch(err){alert(err.message);}
+    e.target.value='';
+  });
+}
+uploadImageToStorage('principalSignUpload','erapor_ttd_kepala',700,260,0.76);
+$('waliSignUpload').addEventListener('change',async e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  const kelas=$('cetakKelas').value||'VII.A';
+  const key='erapor_ttd_wali_'+String(kelas).replace(/[^a-zA-Z0-9]/g,'_');
+  try{localStorage.setItem(key,await imageFileToDataUrl(file,700,260,0.76));renderReport();alert('Tanda tangan wali kelas '+kelas+' berhasil disimpan pada browser ini.');}
+  catch(err){alert(err.message);}
+  e.target.value='';
+});
+uploadImageToStorage('stampUpload','erapor_stempel_sekolah',420,420,0.78);
+
+// Drawing pad: pointer events support mouse, pen and touch.
+const signCanvas=$('signatureCanvas');
+const signCtx=signCanvas.getContext('2d');
+let drawing=false,hasSignatureInk=false,lastPoint=null;
+function canvasPoint(ev){
+  const r=signCanvas.getBoundingClientRect();
+  return {x:(ev.clientX-r.left)*(signCanvas.width/r.width),y:(ev.clientY-r.top)*(signCanvas.height/r.height)};
+}
+signCanvas.addEventListener('pointerdown',ev=>{
+  drawing=true;hasSignatureInk=true;lastPoint=canvasPoint(ev);signCanvas.setPointerCapture(ev.pointerId);
+  signCtx.beginPath();signCtx.moveTo(lastPoint.x,lastPoint.y);
+});
+signCanvas.addEventListener('pointermove',ev=>{
+  if(!drawing)return;const pt=canvasPoint(ev);
+  signCtx.strokeStyle='#102b4e';signCtx.lineWidth=3.2;signCtx.lineCap='round';signCtx.lineJoin='round';
+  signCtx.lineTo(pt.x,pt.y);signCtx.stroke();lastPoint=pt;
+});
+function stopDrawing(){drawing=false;lastPoint=null;}
+signCanvas.addEventListener('pointerup',stopDrawing);
+signCanvas.addEventListener('pointercancel',stopDrawing);
+$('clearSignatureBtn').onclick=()=>{
+  signCtx.clearRect(0,0,signCanvas.width,signCanvas.height);hasSignatureInk=false;
+};
+$('saveSignatureBtn').onclick=()=>{
+  if(!hasSignatureInk){alert('Silakan gores tanda tangan terlebih dahulu.');return;}
+  const role=$('signatureRole').value;
+  const key=role==='principal'?'erapor_ttd_kepala':'erapor_ttd_wali_'+String($('cetakKelas').value||'VII.A').replace(/[^a-zA-Z0-9]/g,'_');
+  try{
+    // Crop transparent whitespace around the signature for neat report placement.
+    const pixels=signCtx.getImageData(0,0,signCanvas.width,signCanvas.height).data;
+    let minX=signCanvas.width,minY=signCanvas.height,maxX=0,maxY=0;
+    for(let y=0;y<signCanvas.height;y+=2)for(let x=0;x<signCanvas.width;x+=2){
+      if(pixels[(y*signCanvas.width+x)*4+3]>0){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
+    }
+    const pad=12;minX=Math.max(0,minX-pad);minY=Math.max(0,minY-pad);maxX=Math.min(signCanvas.width,maxX+pad);maxY=Math.min(signCanvas.height,maxY+pad);
+    const cropped=document.createElement('canvas');cropped.width=Math.max(1,maxX-minX);cropped.height=Math.max(1,maxY-minY);
+    cropped.getContext('2d').drawImage(signCanvas,minX,minY,cropped.width,cropped.height,0,0,cropped.width,cropped.height);
+    localStorage.setItem(key,cropped.toDataURL('image/png'));
+    renderReport();alert('Tanda tangan berhasil disimpan pada browser ini.');
+  }catch(err){alert('Gagal menyimpan tanda tangan: '+err.message);}
+};
+
 init();
 </script>
 </body>
