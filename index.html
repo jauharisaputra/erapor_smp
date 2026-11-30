@@ -10225,7 +10225,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
               </div>
               <div>
                 <h3 class="font-bold text-base text-slate-800">Impor Database Siswa (Model 8335 .xlsx)</h3>
-                <p class="text-xs text-slate-500">Otomatis membaca seluruh tab kelas (AP10–12, AKL10–12, TKJ10–12)</p>
+                <p class="text-xs text-slate-500">Otomatis membaca 6 tab kelas SMP (VII A–IX.B)</p>
               </div>
             </div>
 
@@ -10233,8 +10233,8 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
               <input type="file" id="excel-8335-input" accept=".xlsx,.xls" onchange="handleExcel8335Upload(event)" class="hidden">
               <label for="excel-8335-input" class="cursor-pointer flex flex-col items-center">
                 <i data-lucide="upload" class="w-8 h-8 text-blue-600 mb-2"></i>
-                <span class="text-sm font-semibold text-blue-700">Pilih File MODEL 8335 SMK (.xlsx)</span>
-                <span class="text-xs text-slate-500 mt-1">Tab DATA KELUAR MASUK SISWA otomatis dilewati</span>
+                <span class="text-sm font-semibold text-blue-700">Pilih File MODEL 8335 SMP (.xlsx)</span>
+                <span class="text-xs text-slate-500 mt-1">Tab rekap dan data keluar-masuk otomatis dilewati</span>
               </label>
             </div>
 
@@ -10341,88 +10341,143 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       alert("URL Google Apps Script disimpan!");
     }
 
-    // Parser Khusus Struktur Model 8335 SMPS Filadelfia Pemangkat
+    // Parser Model 8335 SMP Filadelfia Pemangkat (tab VII A s.d. IX.B)
     function handleExcel8335Upload(event) {
       const file = event.target.files[0];
       if (!file) return;
 
       const reader = new FileReader();
       reader.onload = function(e) {
-        const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array', cellDates: true });
 
-        const sheetMeta = {
-          'AP12':  { kelas: 'XII OTKP', jurusan: 'Otomatisasi dan Tata Kelola Perkantoran' },
-          'AKL12': { kelas: 'XII AKL',  jurusan: 'Akuntansi dan Keuangan Lembaga' },
-          'TKJ12': { kelas: 'IX.B',  jurusan: 'Teknik Komputer dan Jaringan' },
-          'AP11':  { kelas: 'XI OTKP',  jurusan: 'Otomatisasi dan Tata Kelola Perkantoran' },
-          'AKL11': { kelas: 'XI AKL',   jurusan: 'Akuntansi dan Keuangan Lembaga' },
-          'TKJ11': { kelas: 'XI TKJ',   jurusan: 'Teknik Komputer dan Jaringan' },
-          'AP10':  { kelas: 'X OTKP',   jurusan: 'Otomatisasi dan Tata Kelola Perkantoran' },
-          'AKL10': { kelas: 'X AKL',    jurusan: 'Akuntansi dan Keuangan Lembaga' },
-          'TKJ10': { kelas: 'X TKJ',    jurusan: 'Teknik Komputer dan Jaringan' }
-        };
+          const sheetMeta = {
+            'VII A':  { kelas: 'VII.A' },
+            'VII B':  { kelas: 'VII.B' },
+            'VIII.A': { kelas: 'VIII.A' },
+            'VIII.B': { kelas: 'VIII.B' },
+            'IX.A':   { kelas: 'IX.A' },
+            'IX.B':   { kelas: 'IX.B' }
+          };
+          const hasil = [];
+          const sheetsDibaca = [];
 
-        const hasil = [];
-
-        workbook.SheetNames.forEach(sheetName => {
-          const key = sheetName.trim().toUpperCase();
-          if (!sheetMeta[key]) return; // Lewati tab DATA KELUAR MASUK SISWA & Sheet2
-
-          const ws = workbook.Sheets[sheetName];
-          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-
-          // Cari baris header yang mengandung kolom "NISN" dan "NAMA SISWA"
-          let headerIdx = -1;
-          let colNis = 1, colNisn = 2, colNama = 3;
-          for (let r = 0; r < Math.min(rows.length, 20); r++) {
-            const normalized = rows[r].map(c => String(c).trim().toUpperCase());
-            if (normalized.includes("NISN") && normalized.includes("NAMA SISWA")) {
-              headerIdx = r;
-              colNis = normalized.indexOf("NIS");
-              colNisn = normalized.indexOf("NISN");
-              colNama = normalized.indexOf("NAMA SISWA");
-              break;
+          const asText = value => {
+            if (value === null || value === undefined) return "";
+            if (value instanceof Date && !isNaN(value)) {
+              return value.toLocaleDateString("id-ID");
             }
+            return String(value).trim();
+          };
+          const normalizeHeader = value => asText(value)
+            .replace(/\s+/g, " ")
+            .trim()
+            .toUpperCase();
+
+          workbook.SheetNames.forEach(sheetName => {
+            const meta = sheetMeta[sheetName.trim().toUpperCase()];
+            if (!meta) return;
+
+            const ws = workbook.Sheets[sheetName];
+            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+            let headerIdx = -1;
+            let cols = {};
+
+            // Header berada pada baris 12 atau 14, tergantung kelas.
+            for (let r = 0; r < Math.min(rows.length, 30); r++) {
+              const normalized = rows[r].map(normalizeHeader);
+              if (normalized.includes("NIS") &&
+                  normalized.includes("NISN") &&
+                  normalized.includes("NAMA SISWA")) {
+                headerIdx = r;
+                cols = {
+                  nis: normalized.indexOf("NIS"),
+                  nisn: normalized.indexOf("NISN"),
+                  nama: normalized.indexOf("NAMA SISWA"),
+                  jk: normalized.indexOf("L/P"),
+                  tempatLahir: normalized.indexOf("TEMPAT LAHIR"),
+                  tanggalLahir: normalized.findIndex(v => v.startsWith("TGL")),
+                  sekolahAsal: normalized.indexOf("SEKOLAH ASAL"),
+                  agama: normalized.indexOf("AGAMA"),
+                  ayah: normalized.indexOf("NAMA AYAH"),
+                  ibu: normalized.indexOf("NAMA IBU"),
+                  pekerjaanAyah: normalized.findIndex(v => v.includes("PEKERJAAN ORANG")),
+                  alamat: normalized.indexOf("ALAMAT")
+                };
+                break;
+              }
+            }
+            if (headerIdx < 0) return;
+
+            let jumlahSheet = 0;
+            for (let r = headerIdx + 1; r < rows.length; r++) {
+              const row = rows[r];
+              const rawNama = asText(row[cols.nama]);
+              const rawNis = asText(row[cols.nis]);
+              let rawNisn = asText(row[cols.nisn]).replace(/\s+/g, "");
+
+              // Lewati baris kosong, subtotal, dan catatan di bawah daftar.
+              if (!rawNama || /^NAMA SISWA$/i.test(rawNama) || /^JUMLAH/i.test(rawNama)) continue;
+              if (!rawNis && !rawNisn) continue;
+
+              // Jangan menebak/mengubah nomor identitas yang bukan angka.
+              if (/^\d+$/.test(rawNisn) && rawNisn.length < 10) rawNisn = rawNisn.padStart(10, "0");
+
+              hasil.push({
+                nis: rawNis,
+                nisn: rawNisn,
+                nama: rawNama,
+                kelas: meta.kelas,
+                jurusan: "",
+                biodata: {
+                  jenisKelamin: cols.jk >= 0 ? asText(row[cols.jk]) : "",
+                  tempatLahir: cols.tempatLahir >= 0 ? asText(row[cols.tempatLahir]) : "",
+                  tanggalLahir: cols.tanggalLahir >= 0 ? asText(row[cols.tanggalLahir]) : "",
+                  sekolahAsal: cols.sekolahAsal >= 0 ? asText(row[cols.sekolahAsal]) : "",
+                  agama: cols.agama >= 0 ? asText(row[cols.agama]) : "",
+                  namaAyah: cols.ayah >= 0 ? asText(row[cols.ayah]) : "",
+                  namaIbu: cols.ibu >= 0 ? asText(row[cols.ibu]) : "",
+                  pekerjaanAyah: cols.pekerjaanAyah >= 0 ? asText(row[cols.pekerjaanAyah]) : "",
+                  alamatSiswa: cols.alamat >= 0 ? asText(row[cols.alamat]) : ""
+                }
+              });
+              jumlahSheet++;
+            }
+            sheetsDibaca.push(`${meta.kelas}: ${jumlahSheet}`);
+          });
+
+          parsedImportSiswa = hasil;
+          const previewBox = document.getElementById('import-preview-box');
+          previewBox.classList.remove('hidden');
+
+          if (!hasil.length) {
+            document.getElementById('import-summary').innerHTML =
+              `<b class="text-red-700">Tidak ditemukan data siswa.</b><br>
+               Sheet yang dicari: VII A, VII B, VIII.A, VIII.B, IX.A, IX.B.<br>
+               Pastikan file yang dipilih adalah MODEL 8335 SMP.`;
+            document.getElementById('import-preview-tbody').innerHTML = "";
+            return;
           }
 
-          if (headerIdx === -1) return;
-
-          for (let r = headerIdx + 1; r < rows.length; r++) {
-            const row = rows[r];
-            const rawNama = String(row[colNama] || "").trim();
-            const rawNis = String(row[colNis] || "").trim();
-            const rawNisn = String(row[colNisn] || "").trim();
-
-            if (!rawNama || rawNama === "NAMA SISWA" || rawNama.toUpperCase().startsWith("JUMLAH")) continue;
-            // Pastikan baris data valid (minimal ada NIS atau NISN angka)
-            if (!rawNis && !rawNisn) continue;
-
-            // Pertahankan leading zero NISN (10 digit) jika terpotong angka Excel
-            const cleanNisn = /^\d+$/.test(rawNisn) && rawNisn.length < 10 ? rawNisn.padStart(10, '0') : rawNisn;
-
-            hasil.push({
-              nis: rawNis,
-              nisn: cleanNisn,
-              nama: rawNama,
-              kelas: sheetMeta[key].kelas,
-              jurusan: sheetMeta[key].jurusan
-            });
-          }
-        });
-
-        parsedImportSiswa = hasil;
-        document.getElementById('import-preview-box').classList.remove('hidden');
-        document.getElementById('import-summary').innerHTML = `Berhasil mengekstrak <b>${hasil.length} siswa aktif</b> dari 9 tab kelas.`;
-        document.getElementById('import-preview-tbody').innerHTML = hasil.slice(0, 50).map(s => `
-          <tr class="border-t">
-            <td class="p-2">${s.nis}</td>
-            <td class="p-2">${s.nisn}</td>
-            <td class="p-2 font-medium">${s.nama}</td>
-            <td class="p-2">${s.kelas}</td>
-            <td class="p-2 text-slate-500">${s.jurusan}</td>
-          </tr>
-        `).join('') + (hasil.length > 50 ? `<tr><td colspan="5" class="p-2 text-center text-slate-400">... dan ${hasil.length - 50} siswa lainnya</td></tr>` : '');
+          document.getElementById('import-summary').innerHTML =
+            `Berhasil membaca <b>${hasil.length} siswa</b> dari ${sheetsDibaca.length} tab kelas.<br>
+             ${sheetsDibaca.join(" · ")}`;
+          document.getElementById('import-preview-tbody').innerHTML = hasil.slice(0, 50).map(s => `
+            <tr class="border-t">
+              <td class="p-2">${s.nis}</td>
+              <td class="p-2">${s.nisn}</td>
+              <td class="p-2 font-medium">${s.nama}</td>
+              <td class="p-2">${s.kelas}</td>
+              <td class="p-2 text-slate-500">SMP</td>
+            </tr>
+          `).join('') + (hasil.length > 50 ? `<tr><td colspan="5" class="p-2 text-center text-slate-400">... dan ${hasil.length - 50} siswa lainnya</td></tr>` : '');
+        } catch (err) {
+          console.error("Impor Model 8335 SMP:", err);
+          alert("Gagal membaca file Excel: " + err.message);
+        } finally {
+          event.target.value = "";
+        }
       };
       reader.readAsArrayBuffer(file);
     }
