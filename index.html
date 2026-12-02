@@ -97,12 +97,12 @@
 
         <div>
           <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">Username / NIP</label>
-          <input type="text" id="login-user" value="jauhari.saputra" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
+          <input type="text" id="login-user" placeholder="Username Anda" autocomplete="username" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
         </div>
 
         <div>
           <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">Kata Sandi</label>
-          <input type="password" id="login-pass" value="smpbisa123" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
+          <input type="password" id="login-pass" placeholder="Kata sandi" autocomplete="current-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
         </div>
 
         <div>
@@ -696,6 +696,8 @@
     ];
     const MAPEL_PILIHAN = ["Koding dan Kecerdasan Artifisial"];
     const MAPEL_MULOK = ["Muatan Lokal"];
+    // Bimbingan dan Konseling: layanan tersendiri (bukan Muatan Lokal), dicetak pada kelompok pilihan/muatan lokal.
+    const MAPEL_BK = ["Bimbingan dan Konseling"];
 
     function detectTingkatKelas(kelas = "") {
       const t = String(kelas).trim().toUpperCase().replace(/[.\-_]/g, " ");
@@ -706,12 +708,12 @@
 
     function getStrukturKurikulumSmp(kelas = "") {
       const tingkat = detectTingkatKelas(kelas);
-      return { tingkat, fase: "D", wajib: MAPEL_WAJIB, pilihan: MAPEL_PILIHAN, muatanLokal: MAPEL_MULOK };
+      return { tingkat, fase: "D", wajib: MAPEL_WAJIB, pilihan: MAPEL_PILIHAN, muatanLokal: MAPEL_MULOK, layanan: MAPEL_BK };
     }
 
     function getMapelForContext(kelasOrJurusan = "") {
       const s = getStrukturKurikulumSmp(kelasOrJurusan);
-      return [...s.wajib, ...s.pilihan, ...s.muatanLokal];
+      return [...s.wajib, ...s.pilihan, ...s.muatanLokal, ...s.layanan];
     }
 
     const SEMUA_MAPEL = getMapelForContext("VII A");
@@ -1280,7 +1282,7 @@
             semester: semester
           };
         } else {
-          alert("Username atau kata sandi tidak cocok. Contoh akun admin: jauhari.saputra / smpbisa123. Daftar akun lengkap ada di menu Akun Guru & Wali Kelas.");
+          alert("Username atau kata sandi tidak cocok. Periksa kembali, atau hubungi admin untuk reset password.");
           return;
         }
       }
@@ -2528,6 +2530,23 @@
           ]
         }
       },
+      "Bimbingan dan Konseling": {
+        cp: "Peserta didik terbantu mengembangkan diri secara pribadi, sosial, belajar, dan karier melalui layanan bimbingan dan konseling yang diselenggarakan satuan pendidikan.",
+        atpByKelas: {
+          VII: [
+            "mengenali potensi diri, minat, dan kebiasaan belajar yang efektif",
+            "menunjukkan sikap menyesuaikan diri dan menjalin hubungan yang baik dengan teman dan guru"
+          ],
+          VIII: [
+            "mengelola emosi dan menyelesaikan konflik dengan teman secara sehat",
+            "merencanakan strategi belajar sesuai kebutuhan dan tujuan pribadi"
+          ],
+          IX: [
+            "mengambil keputusan secara bertanggung jawab dalam memilih jenjang pendidikan lanjutan",
+            "mengenali berbagai pilihan karier dan menyusun rencana pengembangan diri"
+          ]
+        }
+      },
       "Muatan Lokal": {
         cp: "Peserta didik mampu mengenal, memahami, dan melestarikan potensi serta keunikan daerah (seni budaya, bahasa, keterampilan, dan teknologi lokal) sesuai ketentuan satuan pendidikan.",
         atpByKelas: {
@@ -3151,7 +3170,7 @@
       };
       const mapelTerisi = {
         wajib: struktur.wajib.filter(m => isNilaiMapelTerisi(s.nilaiMapel[m])),
-        pilihan: [...struktur.pilihan, ...struktur.muatanLokal].filter(m => isNilaiMapelTerisi(s.nilaiMapel[m]))
+        pilihan: [...struktur.pilihan, ...struktur.muatanLokal, ...struktur.layanan].filter(m => isNilaiMapelTerisi(s.nilaiMapel[m]))
       };
       const renderRows = (list, startNo) => list.map((mapel, i) => {
         const data = s.nilaiMapel[mapel];
@@ -3203,7 +3222,7 @@
             </thead>
             <tbody>
               ${mapelTerisi.wajib.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Kelompok Mata Pelajaran Wajib</td></tr>${renderRows(mapelTerisi.wajib, 1)}` : ""}
-              ${mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan &amp; Muatan Lokal</td></tr>${renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1)}` : ""}
+              ${mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan, Muatan Lokal &amp; BK</td></tr>${renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1)}` : ""}
               ${!mapelTerisi.wajib.length && !mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran belum diisi.</td></tr>` : ""}
             </tbody>
           </table>
