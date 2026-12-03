@@ -97,12 +97,12 @@
 
         <div>
           <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">Username / NIP</label>
-          <input type="text" id="login-user" placeholder="Username Anda" autocomplete="username" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
+          <input type="text" id="login-user" placeholder="Username Anda" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
         </div>
 
         <div>
           <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">Kata Sandi</label>
-          <input type="password" id="login-pass" placeholder="Kata sandi" autocomplete="current-password" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
+          <input type="password" id="login-pass" placeholder="Kata sandi" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required class="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none">
         </div>
 
         <div>
@@ -257,8 +257,8 @@
       <header class="bg-white shadow-sm px-6 py-3.5 flex items-center justify-between no-print">
         <h1 id="page-title" class="text-lg font-bold text-slate-800">Dashboard</h1>
         <div class="flex items-center gap-3">
-          <span id="sync-status" class="text-xs px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-medium flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Mode Lokal
+          <span id="sync-status" onclick="segarkanManual()" title="Klik untuk memuat ulang data dari Google Sheets" style="cursor:pointer" class="text-xs px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-medium flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Menghubungkan...
           </span>
         </div>
       </header>
@@ -519,7 +519,13 @@
   <!-- ==================== JAVASCRIPT LOGIC ==================== -->
   <script>
     // URL Web App Google Apps Script SMP (opsional; kosong = mode lokal. Atur melalui menu Impor Model 8335 & Server)
-    let GAS_WEB_APP_URL = localStorage.getItem('erapor_smp_gas_url') || "";
+    // URL bawaan sekolah: semua guru otomatis tersambung ke Google Sheets yang sama (tanpa perlu mengisi manual).
+    const GAS_URL_BAWAAN = "https://script.google.com/macros/s/AKfycbycBghSUJs8hcIYD0eJ0t3a42O0enjWQpi48IUM1qDRNxgtQkERPI1ihIk1-xI1eGQkYw/exec";
+    let GAS_WEB_APP_URL = localStorage.getItem('erapor_smp_gas_url') || GAS_URL_BAWAAN;
+    let syncSedangJalan = false;
+    let gasInfoTolak = '';
+    let gasValid = null; // null = belum dicek, true = Sheets milik SMP, false = URL salah (data bukan SMP)
+    let syncTerakhirMs = 0;
 
     let currentUser = null;
     let currentTab = 'dashboard';
@@ -883,7 +889,10 @@
         db.siswa.forEach(s => {
           const x = map[s.nis];
           if (!x) return;
-          if (want('nilaiMapel') && x.nilaiMapel) s.nilaiMapel = { ...s.nilaiMapel, ...x.nilaiMapel };
+          if (want('nilaiMapel') && x.nilaiMapel) {
+            const mapelSah = new Set(getMapelForContext(`${s.kelas || ""} ${s.jurusan || ""}`));
+            Object.keys(x.nilaiMapel).forEach(m => { if (mapelSah.has(m)) s.nilaiMapel[m] = x.nilaiMapel[m]; });
+          }
           if (want('absensi') && x.absensi) s.absensi = x.absensi;
           if (want('ekskul') && Array.isArray(x.ekskul) && x.ekskul.length) s.ekskul = x.ekskul;
           if (want('catatanWalas') && x.catatanWalas !== undefined) s.catatanWalas = x.catatanWalas;
@@ -900,7 +909,7 @@
     function resetDataLokalAplikasi() {
       if (!confirm("Hapus SEMUA data yang tersimpan di browser ini (nilai, TP, absensi, ekskul, catatan, kenaikan kelas, konfigurasi penilaian, biodata & TTD)? Tindakan ini tidak dapat dibatalkan.")) return;
       try {
-        Object.keys(localStorage).filter(k => k.startsWith('erapor_')).forEach(k => localStorage.removeItem(k));
+        Object.keys(localStorage).filter(k => k.startsWith('erapor_smp_')).forEach(k => localStorage.removeItem(k));
       } catch (e) {}
       window.removeEventListener('beforeunload', saveDbLocal);
       location.reload();
@@ -908,8 +917,8 @@
 
     loadDbLocal();
 
-    const DELETED_USERS_STORAGE_KEY = 'erapor_deleted_users_v1';
-    const EDITED_USERS_STORAGE_KEY = 'erapor_edited_users_v1';
+    const DELETED_USERS_STORAGE_KEY = 'erapor_smp_deleted_users_v1';
+    const EDITED_USERS_STORAGE_KEY = 'erapor_smp_edited_users_v1';
 
     function getDeletedUsernamesLocal() {
       try {
@@ -973,7 +982,7 @@
 
     applyLocalUserOverridesToDb();
 
-    const SEKOLAH_TTD_STORAGE_KEY = 'erapor_sekolah_ttd_v1';
+    const SEKOLAH_TTD_STORAGE_KEY = 'erapor_smp_sekolah_ttd_v1';
 
     function loadSekolahTtdLocal() {
       try {
@@ -1126,13 +1135,42 @@
     async function syncFromGoogleSheets() {
       if (!GAS_WEB_APP_URL) {
         setSyncBadge('local', 'Mode Lokal (Belum Terhubung GAS)');
-        return;
+        return false;
       }
+      if (syncSedangJalan) return false;
+      syncSedangJalan = true;
+      let sukses = false;
+      // Salinan data lokal: data yang belum ada di Sheets tidak boleh hilang (akan dimigrasikan ke Sheets).
+      const lokalSiswa = {};
+      db.siswa.forEach(x => { lokalSiswa[x.nis] = x; });
+      const lokalTp = Array.isArray(db.tpList) ? db.tpList.slice() : [];
       try {
         setSyncBadge('loading', 'Memuat dari Google Sheets...');
         const res = await fetch(`${GAS_WEB_APP_URL}?action=getAll`);
         const json = await res.json();
+        const kelasSheet = ((json && json.data && json.data.siswa) || []).map(r => String(r.kelas || '').trim().toUpperCase());
+        const cocokSmp = kelasSheet.filter(k => /^(VII|VIII|IX)(\b|[ .\-_]|$)/.test(k)).length;
+        if (json.status === 'ok' && json.data && kelasSheet.length > 0 && cocokSmp < kelasSheet.length * 0.5) {
+          gasValid = false;
+          gasInfoTolak = `kelas contoh di Sheets: "${kelasSheet[0]}"`;
+          if (GAS_WEB_APP_URL !== GAS_URL_BAWAAN) {
+            // Link yang tersimpan di browser ini salah (bukan database SMP): buang, pakai link bawaan sekolah,
+            // dan kembalikan daftar akun ke bawaan karena bisa tercemar data Sheets yang salah.
+            console.warn('URL tersimpan salah, kembali ke link bawaan sekolah.');
+            try { localStorage.removeItem('erapor_smp_gas_url'); } catch (_) {}
+            GAS_WEB_APP_URL = GAS_URL_BAWAAN;
+            gasValid = null;
+            db.users = PRESET_DATABASE_GURU.map(u => ({ ...u }));
+            saveDbLocal();
+            syncSedangJalan = false;
+            return await syncFromGoogleSheets();
+          }
+          setSyncBadge('local', 'URL Sheets BUKAN database SMP (mode lokal)');
+          console.warn(`getAll mengembalikan ${kelasSheet.length} siswa dengan kelas non-SMP: URL Apps Script salah?`);
+          return false;
+        }
         if (json.status === 'ok' && json.data) {
+          gasValid = true;
           if (json.data.users && json.data.users.length > 0) {
             const deletedSet = new Set(getDeletedUsernamesLocal().map(x => x.toLowerCase()));
             const editedMap = getEditedUsersLocal();
@@ -1208,8 +1246,60 @@
               return s;
             });
           }
+          // ---- Migrasi data lokal yang belum ada di Sheets (mis. nilai yang diisi saat masih mode lokal) ----
+          const nilaiAda = new Set((json.data.nilai || []).map(n => String(n.nis).trim() + '||' + String(n.mapel).trim()));
+          const walasAda = new Set((json.data.walas || []).map(w => String(w.nis).trim()));
+          const upNilai = [], upWalas = [];
+          db.siswa.forEach(s => {
+            const lo = lokalSiswa[s.nis];
+            if (!lo) return;
+            const mapelSmp = new Set(getMapelForContext(`${s.kelas || ""} ${s.jurusan || ""}`));
+            Object.keys(lo.nilaiMapel || {}).forEach(mapel => {
+              if (!mapelSmp.has(mapel)) return;
+              const m = lo.nilaiMapel[mapel];
+              if (!m || !(Number(m.nilai) > 0)) return;
+              if (nilaiAda.has(s.nis + '||' + mapel)) return;
+              s.nilaiMapel[mapel] = m;
+              upNilai.push({
+                nis: s.nis, mapel, nilai_akhir: m.nilai, tp_tercapai: m.tercapai || [], tp_bimbingan: m.perluBimbingan || [],
+                deskripsi: m.deskripsi || "",
+                komponen_json: JSON.stringify({ formatif: m.formatif || [], sumatifLingkup: m.sumatifLingkup || [], sumatifAkhir: m.sumatifAkhir || 0, kktp: m.kktp || 75 })
+              });
+            });
+            const adaWalasLokal = lo.absensi && ((Number(lo.absensi.sakit) || 0) + (Number(lo.absensi.izin) || 0) + (Number(lo.absensi.alpa) || 0) > 0 || (lo.catatanWalas && lo.catatanWalas !== 'Tetap semangat belajar dan jaga kedisiplinan.') || lo.kenaikan);
+            if (adaWalasLokal && !walasAda.has(s.nis)) {
+              s.absensi = lo.absensi; s.catatanWalas = lo.catatanWalas || ""; s.kenaikan = lo.kenaikan || "";
+              if (Array.isArray(lo.ekskul) && lo.ekskul.length) s.ekskul = lo.ekskul;
+              const ek = (s.ekskul || []).filter(e => e.nama);
+              upWalas.push({
+                nis: s.nis, sakit: s.absensi.sakit, izin: s.absensi.izin, alpa: s.absensi.alpa,
+                ekskul_nama: ek.map(e => e.nama).join(" | ") || "-", ekskul_ket: ek.map(e => e.ket || "").join(" | ") || "-",
+                ekskul_json: JSON.stringify(ek), pkl_mitra: s.pkl.mitra, pkl_lokasi: s.pkl.lokasi, pkl_lama: s.pkl.lama, pkl_ket: s.pkl.ket,
+                catatan: s.catatanWalas, kenaikan: s.kenaikan || ""
+              });
+            }
+          });
+          // TP buatan guru yang lingkupnya (guru+kelas+mapel) belum ada di Sheets
+          const scopeSheets = new Set(db.tpList.filter(t => t.teacherKey).map(t => `${t.teacherKey}|${t.kelas || ''}|${t.mapel}`.toLowerCase()));
+          const scopeBaru = {};
+          lokalTp.filter(t => t.teacherKey).forEach(t => {
+            const k = `${t.teacherKey}|${t.kelas || ''}|${t.mapel}`.toLowerCase();
+            if (scopeSheets.has(k)) return;
+            (scopeBaru[k] = scopeBaru[k] || []).push(t);
+          });
+          Object.values(scopeBaru).forEach(list => {
+            list.forEach(t => db.tpList.push(t));
+            syncTpScopeToSheets(list[0].teacherKey, list[0].kelas || '', list[0].mapel, list.map(x => x.teks));
+          });
+          if (upNilai.length) callGasPost({ action: "saveNilai", items: upNilai }).catch(e => console.warn("migrasi nilai:", e));
+          if (upWalas.length) callGasPost({ action: "saveWalas", items: upWalas }).catch(e => console.warn("migrasi walas:", e));
+          if (upNilai.length || upWalas.length) console.info(`Migrasi lokal -> Sheets: ${upNilai.length} nilai, ${upWalas.length} data walas`);
+
           applyBiodata8335TKJ10();
           loadBiodataLocal();
+          saveDbLocal();
+          syncTerakhirMs = Date.now();
+          sukses = true;
           setSyncBadge('online', `Terhubung Sheets (${db.siswa.length} Siswa)`);
         } else {
           setSyncBadge('local', 'Gagal Muat Sheets');
@@ -1217,8 +1307,30 @@
       } catch (err) {
         console.error(err);
         setSyncBadge('local', 'Offline / CORS Error');
+      } finally {
+        syncSedangJalan = false;
       }
+      return sukses;
     }
+
+    // Sinkron ulang otomatis supaya nilai yang disimpan guru lain terlihat. Halaman input tidak disentuh
+    // agar ketikan yang belum disimpan tidak tertimpa.
+    const TAB_INPUT = ['input-nilai', 'walas-input'];
+    async function segarkanOtomatis() {
+      if (!GAS_WEB_APP_URL || !currentUser || document.hidden || syncSedangJalan) return;
+      if (TAB_INPUT.includes(currentTab)) return;
+      if (!document.getElementById('modal-ganti-password').classList.contains('hidden')) return;
+      const ok = await syncFromGoogleSheets();
+      if (ok && currentUser && !TAB_INPUT.includes(currentTab) && currentTab !== 'data-master') navigate(currentTab);
+    }
+    async function segarkanManual() {
+      if (!GAS_WEB_APP_URL) { alert("URL Google Sheets belum diatur."); return; }
+      if (TAB_INPUT.includes(currentTab) && !confirm("Muat ulang dari Google Sheets? Perubahan di halaman ini yang belum disimpan akan hilang.")) return;
+      const ok = await syncFromGoogleSheets();
+      if (ok && currentUser) navigate(currentTab);
+    }
+    setInterval(segarkanOtomatis, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - syncTerakhirMs > 20000) segarkanOtomatis(); });
 
     // ==================== AUTH & NAVIGASI ====================
     document.getElementById('login-form').addEventListener('submit', async function(e) {
@@ -1236,12 +1348,20 @@
         admin: "Admin / Waka Kurikulum"
       };
 
+      // Nama pengguna tidak membedakan huruf besar/kecil (keyboard HP sering membesarkan huruf pertama);
+      // spasi di ujung sandi (sisa autocomplete/keyboard) ditoleransi.
+      const usernameKey = username.toLowerCase();
+      const passwordTrim = password.trim();
       const localMatchedUser = db.users.find(
-        u => String(u.username).trim() === username && String(u.password) === password
+        u => String(u.username).trim().toLowerCase() === usernameKey &&
+             (String(u.password) === password || String(u.password).trim() === passwordTrim)
       );
 
       let gasSucceeded = false;
-      if (GAS_WEB_APP_URL) {
+      if (GAS_WEB_APP_URL && gasValid === null) {
+        for (let i = 0; i < 40 && gasValid === null && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
+      }
+      if (GAS_WEB_APP_URL && gasValid !== false) {
         btn.disabled = true;
         btn.innerHTML = `<span class="animate-spin">⏳</span> Memverifikasi...`;
         try {
@@ -1282,7 +1402,12 @@
             semester: semester
           };
         } else {
-          alert("Username atau kata sandi tidak cocok. Periksa kembali, atau hubungi admin untuk reset password.");
+          const adaUser = db.users.some(u => String(u.username).trim().toLowerCase() === usernameKey);
+          const sumber = gasValid === true ? `Google Sheets (${db.users.length} akun)` : (gasValid === false ? `mode lokal (URL Sheets ditolak; ${gasInfoTolak})` : `mode lokal (${db.users.length} akun)`);
+          alert((adaUser
+            ? `Kata sandi untuk "${username}" tidak cocok.`
+            : `Username "${username}" tidak ditemukan.`) +
+            `\n\nSumber akun: ${sumber}.\nPeriksa huruf pada username/sandi, atau hubungi admin untuk reset password.`);
           return;
         }
       }
@@ -1296,7 +1421,7 @@
       document.getElementById('app-screen').classList.remove('hidden');
 
       renderSidebar();
-      if (gasSucceeded) {
+      if (GAS_WEB_APP_URL) {
         await syncFromGoogleSheets();
       } else {
         setSyncBadge('local', 'Mode Lokal Aktif');
@@ -1370,7 +1495,7 @@
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor & Leger', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
-        { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
+        { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['guru', 'walas', 'admin'] }
       ];
 
       const container = document.getElementById('sidebar-menu');
@@ -1386,7 +1511,12 @@
     }
 
     function navigate(tabId) {
+      const tabSebelumnya = currentTab;
       currentTab = tabId;
+      if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && TAB_INPUT.includes(tabId) && !syncSedangJalan && Date.now() - syncTerakhirMs > 15000) {
+        // Ambil nilai terbaru dari guru lain sebelum halaman input ditampilkan
+        syncFromGoogleSheets().then(ok => { if (ok && currentTab === tabId) navigate(tabId); });
+      }
       document.querySelectorAll('.nav-btn').forEach(btn => {
         btn.classList.remove('bg-blue-700', 'text-white', 'font-semibold');
         btn.classList.add('text-blue-100');
@@ -1493,7 +1623,7 @@
     }
 
     // ==================== VIEW 2: INPUT NILAI & TP (FLEKSIBEL PER GURU, KKM, BOBOT & JUMLAH TP) ====================
-    const PENILAIAN_CONFIG_KEY = 'erapor_penilaian_config_v1';
+    const PENILAIAN_CONFIG_KEY = 'erapor_smp_penilaian_config_v1';
     let penilaianConfigMap = {};
     try {
       const rawCfg = localStorage.getItem(PENILAIAN_CONFIG_KEY);
@@ -2984,7 +3114,7 @@
     }
 
     // ==================== VIEW 4: CETAK RAPOR RESMI (SAMPUL & BIODATA KELAS VII) ====================
-    const BIODATA_STORAGE_KEY = 'erapor_biodata_siswa_v1';
+    const BIODATA_STORAGE_KEY = 'erapor_smp_biodata_siswa_v1';
     // Biodata siswa SMP sudah dimuat dari MODEL 8335 SMP (lihat SISWA_SMP_2026) atau dari impor Excel.
     function isBiodataKosong(value) {
       const v = String(value ?? "").trim();
@@ -4573,6 +4703,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
             <div>
               <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">URL Web App Google Apps Script</label>
               <input type="text" id="gas-url-input" value="${GAS_WEB_APP_URL}" placeholder="https://script.google.com/macros/s/AKfycbx.../exec" class="w-full px-3 py-2 border rounded-lg text-xs bg-slate-50">
+              <p class="text-[11px] text-slate-500 mt-1">Link sekolah sudah terisi otomatis. Cukup klik <b>Simpan URL &amp; Sinkronkan</b>. <a href="#" onclick="document.getElementById('gas-url-input').value = GAS_URL_BAWAAN; return false;" class="text-blue-700 underline">Pakai link bawaan sekolah</a></p>
             </div>
 
             <div class="flex gap-2">
@@ -4614,12 +4745,19 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       setMasterImportContext(); handleImportNilaiExcel(event);
     }
 
-    function saveGasUrl() {
-      const url = document.getElementById('gas-url-input').value.trim();
+    async function saveGasUrl() {
+      const input = document.getElementById('gas-url-input');
+      // Kolom kosong = pakai link bawaan sekolah
+      const url = (input.value || '').trim() || GAS_URL_BAWAAN;
+      input.value = url;
       GAS_WEB_APP_URL = url;
+      gasValid = null;
       localStorage.setItem('erapor_smp_gas_url', url);
-      syncFromGoogleSheets();
-      alert("URL Google Apps Script disimpan!");
+      for (let i = 0; i < 40 && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
+      const ok = await syncFromGoogleSheets();
+      alert(ok
+        ? "Tersambung ke Google Sheets. Link tersimpan dan data terbaru sudah dimuat."
+        : "Link tersimpan, tetapi data belum bisa dimuat. Periksa koneksi internet atau pastikan link benar, lalu klik Simpan URL & Sinkronkan lagi.");
     }
 
     // Parser Struktur Model 8335 SMP Filadelfia Pemangkat (tab: VII A, VII B, VIII.A, VIII.B, IX.A, IX.B)
@@ -4782,6 +4920,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       }
     }
 
+    if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }
     lucide.createIcons();
   </script>
 </body>
