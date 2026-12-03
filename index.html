@@ -1502,7 +1502,8 @@
         { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', roles: ['guru', 'walas', 'admin'] },
         { id: 'input-nilai', label: 'Nilai Akademik & TP', icon: 'edit-3', roles: ['guru', 'walas', 'admin'] },
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
-        { id: 'cetak-rapor', label: 'Cetak Rapor & Leger', icon: 'printer', roles: ['walas', 'admin'] },
+        { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['guru', 'walas', 'admin'] },
+        { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
         { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['guru', 'walas', 'admin'] }
       ];
@@ -1522,7 +1523,7 @@
     function navigate(tabId) {
       const tabSebelumnya = currentTab;
       currentTab = tabId;
-      if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && TAB_INPUT.includes(tabId) && !syncSedangJalan && !nilaiBelumDisimpan && Date.now() - syncTerakhirMs > 15000) {
+      if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && (TAB_INPUT.includes(tabId) || tabId === 'leger') && !syncSedangJalan && !nilaiBelumDisimpan && Date.now() - syncTerakhirMs > 15000) {
         // Ambil nilai terbaru dari guru lain sebelum halaman input ditampilkan
         syncFromGoogleSheets().then(ok => { if (ok && currentTab === tabId) navigate(tabId); });
       }
@@ -1540,6 +1541,7 @@
         'dashboard': 'Dashboard e-Rapor SMP',
         'input-nilai': 'Input Nilai Akhir & Capaian Kompetensi (Fase D)',
         'walas-input': 'Input Data Wali Kelas (Absensi, Ekskul, Kenaikan Kelas)',
+        'leger': 'Leger Nilai Kelas & Peringkat',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
         'akun-guru': 'Daftar & Bagikan Akun Guru / Wali Kelas',
         'data-master': 'Impor Excel Model 8335 & Konfigurasi Google Sheets'
@@ -1550,6 +1552,7 @@
       if (tabId === 'dashboard') renderDashboard(content);
       if (tabId === 'input-nilai') renderInputNilai(content);
       if (tabId === 'walas-input') renderWalasInput(content);
+      if (tabId === 'leger') renderLeger(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
       if (tabId === 'akun-guru') renderAkunGuru(content);
       if (tabId === 'data-master') renderDataMaster(content);
@@ -3389,6 +3392,119 @@
           </div>
         </div>
       `;
+    }
+
+    // ---- Peringkat kelas: akumulasi nilai akhir semua mapel yang terisi (BK tidak dihitung) ----
+    function hitungRingkasNilai(s) {
+      const st = getStrukturKurikulumSmp(s.kelas);
+      const daftar = [...st.wajib, ...st.pilihan, ...st.muatanLokal];
+      let total = 0, jml = 0;
+      daftar.forEach(m => { const n = Number((s.nilaiMapel[m] || {}).nilai); if (Number.isFinite(n) && n > 0) { total += n; jml++; } });
+      return { total, jml, rata: jml ? total / jml : 0 };
+    }
+    function hitungPeringkatKelas(s) {
+      const me = hitungRingkasNilai(s);
+      const kls = String(s.kelas || '').trim().toUpperCase();
+      const teman = db.siswa.filter(x => String(x.kelas || '').trim().toUpperCase() === kls).map(x => { ensureSiswaDefaults(x); return hitungRingkasNilai(x); }).filter(r => r.total > 0);
+      const rank = 1 + teman.filter(r => r.total > me.total).length;
+      return { ...me, rank, n: teman.length };
+    }
+
+    // ==================== LEGER NILAI & PERINGKAT ====================
+    let legerUrut = 'peringkat';
+    function dataLeger(kelas) {
+      const siswa = db.siswa.filter(x => String(x.kelas || '').trim().toUpperCase() === String(kelas || '').trim().toUpperCase());
+      siswa.forEach(x => ensureSiswaDefaults(x));
+      const st = getStrukturKurikulumSmp(kelas);
+      const semua = [...st.wajib, ...st.pilihan, ...st.muatanLokal, ...st.layanan];
+      const nilaiNum = (x, m) => { const n = Number((x.nilaiMapel[m] || {}).nilai); return Number.isFinite(n) && n > 0 ? n : null; };
+      // hanya kolom mapel yang sudah ada nilainya di kelas ini
+      const mapel = semua.filter(m => siswa.some(x => nilaiNum(x, m) !== null));
+      const baris = siswa.map(x => {
+        const r = hitungRingkasNilai(x);
+        return { s: x, nilai: mapel.map(m => nilaiNum(x, m)), ...r };
+      });
+      const berNilai = baris.filter(b => b.total > 0);
+      baris.forEach(b => { b.rank = b.total > 0 ? 1 + berNilai.filter(o => o.total > b.total).length : null; });
+      return { baris, mapel, n: berNilai.length };
+    }
+    function fmtAngka(v) { return (Math.round(v * 100) / 100).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+    function legerTabelHtml(kelas, kecil) {
+      const { baris, mapel, n } = dataLeger(kelas);
+      const urut = [...baris];
+      if (legerUrut === 'peringkat') urut.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(a.s.nama).localeCompare(String(b.s.nama)));
+      else urut.sort((a, b) => String(a.s.nama).localeCompare(String(b.s.nama)));
+      const th = 'border border-slate-300 px-2 py-1.5 bg-slate-100 text-[11px] font-bold';
+      const td = 'border border-slate-300 px-2 py-1';
+      const head = `<tr><th class="${th}">No</th><th class="${th}">NIS</th><th class="${th} text-left">Nama Siswa</th>${mapel.map(m => `<th class="${th}" style="min-width:70px">${m}${m === MAPEL_BK[0] ? '<br><span class="font-normal">(tdk dihitung)</span>' : ''}</th>`).join('')}<th class="${th}">Jumlah</th><th class="${th}">Rata-rata</th><th class="${th}">Peringkat</th></tr>`;
+      const body = urut.map((b, i) => `<tr>
+        <td class="${td} text-center">${i + 1}</td><td class="${td} text-center">${nisTampil(b.s.nis)}</td><td class="${td} whitespace-nowrap">${b.s.nama}</td>
+        ${b.nilai.map(v => `<td class="${td} text-center">${v === null ? '<span class="text-slate-300">-</span>' : fmtAngka(v)}</td>`).join('')}
+        <td class="${td} text-center font-bold">${b.total ? fmtAngka(b.total) : '-'}</td>
+        <td class="${td} text-center font-bold">${b.total ? fmtAngka(b.rata) : '-'}</td>
+        <td class="${td} text-center font-bold ${b.rank && b.rank <= 3 ? 'bg-amber-50 text-amber-800' : ''}">${b.rank ? `${b.rank} / ${n}` : '-'}</td></tr>`).join('');
+      return { html: `<table class="border-collapse text-xs w-full"><thead>${head}</thead><tbody>${body}</tbody></table>`, jumlahSiswa: baris.length, n, mapel };
+    }
+    function renderLeger(container) {
+      const daftar = getDaftarKelas();
+      if (selectedKelas === 'ALL' && daftar.length) selectedKelas = daftar[0];
+      const t = legerTabelHtml(selectedKelas);
+      container.innerHTML = `
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-4 bg-slate-50 border-b flex flex-wrap items-end justify-between gap-3">
+            <div class="flex flex-wrap items-end gap-3">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 uppercase">Kelas</label>
+                <select onchange="selectedKelas = this.value; navigate('leger')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+                  ${daftar.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 uppercase">Urutkan</label>
+                <select onchange="legerUrut = this.value; navigate('leger')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+                  <option value="peringkat" ${legerUrut === 'peringkat' ? 'selected' : ''}>Peringkat</option>
+                  <option value="nama" ${legerUrut === 'nama' ? 'selected' : ''}>Nama (abjad)</option>
+                </select>
+              </div>
+              <div class="text-xs text-slate-600 pb-1.5">${t.jumlahSiswa} siswa, ${t.n} sudah bernilai, ${t.mapel.length} mapel terisi</div>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="segarkanManual && segarkanManual()" class="px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold">Muat Ulang Nilai</button>
+              <button onclick="unduhLegerExcel()" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold">Unduh Excel</button>
+              <button onclick="cetakLeger()" class="px-3 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold">Cetak</button>
+            </div>
+          </div>
+          <div class="p-4 overflow-x-auto">
+            ${t.jumlahSiswa ? t.html : '<p class="text-sm text-slate-500">Belum ada siswa di kelas ini.</p>'}
+            <p class="text-[11px] text-slate-500 mt-3">Jumlah = akumulasi nilai akhir semua mapel yang terisi (BK tidak dihitung). Rata-rata = jumlah dibagi banyak mapel terisi. Peringkat dalam satu kelas; jumlah yang sama mendapat peringkat yang sama. Peringkat baru sebanding setelah semua guru mengisi nilai.</p>
+          </div>
+        </div>`;
+    }
+    function unduhLegerExcel() {
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Periksa koneksi internet.'); return; }
+      const { baris, mapel, n } = dataLeger(selectedKelas);
+      const urut = [...baris].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(a.s.nama).localeCompare(String(b.s.nama)));
+      const aoa = [[`LEGER NILAI KELAS ${selectedKelas}`], [`${db.sekolah.nama} - ${getSemesterInfo().semester} ${getSemesterInfo().tahun}`], [],
+        ['No', 'NIS', 'Nama Siswa', ...mapel, 'Jumlah', 'Rata-rata', 'Peringkat']];
+      urut.forEach((b, i) => aoa.push([i + 1, nisTampil(b.s.nis), b.s.nama, ...b.nilai.map(v => v === null ? '' : v), b.total || '', b.total ? Math.round(b.rata * 100) / 100 : '', b.rank ? `${b.rank} dari ${n}` : '']));
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = [{ wch: 5 }, { wch: 10 }, { wch: 32 }, ...mapel.map(() => ({ wch: 14 })), { wch: 9 }, { wch: 10 }, { wch: 13 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Leger');
+      XLSX.writeFile(wb, `Leger_${String(selectedKelas).replace(/\s+/g, '_')}.xlsx`);
+    }
+    function cetakLeger() {
+      const t = legerTabelHtml(selectedKelas);
+      const w = window.open('', '_blank');
+      if (!w) { alert('Pop-up diblokir. Izinkan pop-up untuk mencetak leger.'); return; }
+      const si = getSemesterInfo();
+      w.document.write(`<html><head><title>Leger ${selectedKelas}</title><style>
+        @page{size:A4 landscape;margin:10mm} body{font-family:Arial,sans-serif;font-size:10px}
+        table{border-collapse:collapse;width:100%} th,td{border:1px solid #000;padding:2px 4px} th{background:#eee}
+        .text-center{text-align:center}.text-left{text-align:left}.whitespace-nowrap{white-space:nowrap}.font-bold{font-weight:bold}
+        .text-slate-300{color:#bbb}.font-normal{font-weight:normal}h3,p{margin:2px 0}</style></head><body>
+        <h3>LEGER NILAI KELAS ${selectedKelas}</h3><p>${db.sekolah.nama} - Semester ${si.semester} Tahun Pelajaran ${si.tahun}</p><br>${t.html}
+        <script>window.onload=()=>window.print()<\/script></body></html>`);
+      w.document.close();
     }
 
     function buildSingleRaporHtml(s, includeCoverBiodata = true) {
