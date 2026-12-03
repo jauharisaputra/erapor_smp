@@ -1693,6 +1693,58 @@
       lucide.createIcons();
     }
 
+    // ---- TP otomatis sama untuk kelas sejenjang (mis. VII A -> VII B) ----
+    const TP_SAMAKAN_KEY = 'erapor_smp_tp_samakan_v1';
+    function tpSamakanAktif() { try { return localStorage.getItem(TP_SAMAKAN_KEY) !== '0'; } catch (_) { return true; } }
+    function setTpSamakan(on) { try { localStorage.setItem(TP_SAMAKAN_KEY, on ? '1' : '0'); } catch (_) {} openModalTP(); }
+    function kelasSejenjangLain(kelas) {
+      const kKey = String(kelas || '').trim().toUpperCase();
+      const semua = getDaftarKelas();
+      if (!kKey || !semua.some(k => String(k).trim().toUpperCase() === kKey)) return [];
+      const tingkat = detectTingkatKelas(kKey);
+      return semua.filter(k => String(k).trim().toUpperCase() !== kKey && detectTingkatKelas(k) === tingkat);
+    }
+    function tpTeksScope(tKey, mapel, kKey) {
+      return db.tpList.filter(tp =>
+        tp.mapel === mapel && (tp.teacherKey || '').toLowerCase() === tKey && (tp.kelas || '').toUpperCase() === kKey
+      ).map(tp => tp.teks);
+    }
+    function tulisTpScope(tKey, kKey, mapel, daftarTeks) {
+      db.tpList = db.tpList.filter(tp => !(
+        tp.mapel === mapel && (tp.teacherKey || '').toLowerCase() === tKey && (tp.kelas || '').toUpperCase() === kKey
+      ));
+      daftarTeks.forEach((teks, idx) => db.tpList.push({ id: `TP${idx + 1}`, mapel, teks, teacherKey: tKey, kelas: kKey }));
+      const cfg = getPenilaianConfig(kKey, mapel, tKey);
+      cfg.jumlahTp = Math.max(1, daftarTeks.length);
+      syncTpScopeToSheets(tKey, kKey, mapel, daftarTeks);
+    }
+    // Salin TP ke kelas sejenjang. paksa=false: hanya kelas yang TP-nya masih kosong atau masih sama dengan TP lama.
+    function terapkanTpKeKelasSejenjang(kelas, mapel, tKey, tpBaru, tpLama, paksa) {
+      const hasil = [];
+      kelasSejenjangLain(kelas).forEach(sib => {
+        const sKey = String(sib).trim().toUpperCase();
+        const ada = tpTeksScope(tKey, mapel, sKey);
+        const sama = ada.length === tpLama.length && ada.every((t, i) => t === tpLama[i]);
+        if (paksa || ada.length === 0 || sama) {
+          tulisTpScope(tKey, sKey, mapel, tpBaru);
+          hasil.push(sib);
+        }
+      });
+      if (hasil.length) savePenilaianConfigLocal();
+      return hasil;
+    }
+    function salinTpKeKelasSejenjang() {
+      const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      const tKey = getActiveTeacherKey();
+      const sib = kelasSejenjangLain(selectedKelas);
+      if (!sib.length) { alert("Tidak ada kelas lain pada jenjang yang sama."); return; }
+      if (!confirm(`Salin daftar TP ${mapelAktif} dari ${selectedKelas} ke ${sib.join(', ')}?\nTP milik Anda di kelas tersebut akan DITIMPA.`)) return;
+      const tp = getTpListForScope(selectedKelas, mapelAktif, tKey).map(t => t.teks);
+      const hasil = terapkanTpKeKelasSejenjang(selectedKelas, mapelAktif, tKey, tp, [], true);
+      alert(`TP berhasil disalin ke: ${hasil.join(', ')}.`);
+      openModalTP();
+    }
+
     function getTpListForScope(kelas, mapel, teacherKey = null) {
       const tKey = (teacherKey || getActiveTeacherKey()).toLowerCase();
       const kKey = String(kelas || selectedKelas || '').trim().toUpperCase();
@@ -1704,6 +1756,21 @@
         (tp.teacherKey || '').toLowerCase() === tKey &&
         (tp.kelas || '').toUpperCase() === kKey
       );
+
+      // 1b. Kelas ini belum punya TP sendiri, tetapi kelas sejenjang (mis. VII A) sudah: ikuti TP tersebut
+      if (!scoped.length && currentUser && tKey === getActiveTeacherKey() && tpSamakanAktif()) {
+        for (const sib of kelasSejenjangLain(kKey)) {
+          const teksSib = tpTeksScope(tKey, mapel, String(sib).trim().toUpperCase());
+          if (teksSib.length) {
+            tulisTpScope(tKey, kKey, mapel, teksSib);
+            savePenilaianConfigLocal();
+            scoped = db.tpList.filter(tp =>
+              tp.mapel === mapel && (tp.teacherKey || '').toLowerCase() === tKey && (tp.kelas || '').toUpperCase() === kKey
+            );
+            break;
+          }
+        }
+      }
 
       // 2. Fallback ke TP milik guru + mapel (lintas kelas)
       if (!scoped.length) {
@@ -2757,7 +2824,17 @@
            </div>`
         : '';
 
-      list.innerHTML = headerResetBtn + tpScopeIni.map((tp, idx) => `
+      const sibKelas = kelasSejenjangLain(selectedKelas);
+      const infoSejenjang = sibKelas.length
+        ? `<div class="mb-2 p-2 bg-blue-50 border border-blue-200 rounded-lg text-[11px] text-blue-900 flex flex-wrap items-center justify-between gap-2">
+             <label class="flex items-center gap-2 flex-1 min-w-[220px]">
+               <input type="checkbox" ${tpSamakanAktif() ? 'checked' : ''} onchange="setTpSamakan(this.checked)">
+               <span>Samakan TP otomatis dengan kelas sejenjang (<b>${sibKelas.join(', ')}</b>). Matikan jika TP tiap kelas ingin berbeda.</span>
+             </label>
+             <button onclick="salinTpKeKelasSejenjang()" class="px-2.5 py-1 bg-blue-700 hover:bg-blue-800 text-white rounded text-[11px] font-semibold shrink-0">Salin ke semua kelas sejenjang</button>
+           </div>`
+        : '';
+      list.innerHTML = infoSejenjang + headerResetBtn + tpScopeIni.map((tp, idx) => `
         <div class="p-2 bg-slate-50 border rounded-lg text-xs flex items-center gap-2">
           <span class="px-1.5 py-0.5 bg-blue-700 text-white rounded font-bold text-[10px] shrink-0">TP${idx + 1} (LM ${idx + 1})</span>
           <input type="text" value="${tp.teks.replace(/"/g, '&quot;')}"
@@ -2776,10 +2853,11 @@
       lucide.createIcons();
     }
 
-    function persistScopedTpArray(kelas, mapel, arr) {
+    function persistScopedTpArray(kelas, mapel, arr, tpLamaOverride) {
       const tKey = getActiveTeacherKey();
       const kKey = String(kelas || '').trim().toUpperCase();
       const cfg = getPenilaianConfig(kelas, mapel, tKey);
+      const tpSebelumnya = tpLamaOverride || tpTeksScope(tKey, mapel, kKey);
       cfg.jumlahTp = Math.max(1, arr.length);
       savePenilaianConfigLocal();
 
@@ -2798,6 +2876,8 @@
         });
       });
       syncTpScopeToSheets(tKey, kKey, mapel, arr.map(x => x.teks));
+      // Otomatis ikut ke kelas sejenjang (mis. VII A -> VII B) yang TP-nya masih kosong / masih sama dengan TP lama
+      if (tpSamakanAktif()) terapkanTpKeKelasSejenjang(kelas, mapel, tKey, arr.map(x => x.teks), tpSebelumnya, false);
     }
 
     function editTeksTPScope(idx, teksBaru) {
@@ -2806,8 +2886,9 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const current = getTpListForScope(selectedKelas, mapelAktif);
       if (!current[idx]) return;
+      const tpLama = current.map(t => t.teks);
       current[idx].teks = bersih;
-      persistScopedTpArray(selectedKelas, mapelAktif, current);
+      persistScopedTpArray(selectedKelas, mapelAktif, current, tpLama);
       if (currentTab === 'input-nilai') {
         renderInputNilai(document.getElementById('main-content'));
         lucide.createIcons();
