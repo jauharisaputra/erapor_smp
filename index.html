@@ -523,6 +523,7 @@
     const GAS_URL_BAWAAN = "https://script.google.com/macros/s/AKfycbycBghSUJs8hcIYD0eJ0t3a42O0enjWQpi48IUM1qDRNxgtQkERPI1ihIk1-xI1eGQkYw/exec";
     let GAS_WEB_APP_URL = localStorage.getItem('erapor_smp_gas_url') || GAS_URL_BAWAAN;
     let syncSedangJalan = false;
+    let nilaiBelumDisimpan = false; // ada perubahan/impor nilai di layar yang belum disimpan -> jangan timpa dengan sinkron otomatis
     let gasInfoTolak = '';
     let gasValid = null; // null = belum dicek, true = Sheets milik SMP, false = URL salah (data bukan SMP)
     let syncTerakhirMs = 0;
@@ -1197,6 +1198,8 @@
               ...(t.kelas ? { kelas: String(t.kelas) } : {})
             }));
           }
+          // Ada impor/ketikan nilai yang belum disimpan selama sinkron berjalan -> jangan ditimpa
+          const adaEditanLokal = nilaiBelumDisimpan;
           if (json.data.siswa && json.data.siswa.length > 0) {
             const nilaiRows = json.data.nilai || [];
             const walasRows = json.data.walas || [];
@@ -1222,6 +1225,10 @@
                   ...(() => { try { return n.komponen_json ? JSON.parse(n.komponen_json) : {}; } catch (_) { return {}; } })()
                 };
               });
+              if (adaEditanLokal && lokalSiswa[nisStr]) {
+                const lm = lokalSiswa[nisStr].nilaiMapel || {};
+                Object.keys(lm).forEach(mp => { if (lm[mp] && Number(lm[mp].nilai) > 0) s.nilaiMapel[mp] = lm[mp]; });
+              }
               const w = walasRows.find(x => String(x.nis).trim() === nisStr);
               if (w) {
                 s.absensi = { sakit: Number(w.sakit) || 0, izin: Number(w.izin) || 0, alpa: Number(w.alpa) || 0 };
@@ -1299,6 +1306,7 @@
           loadBiodataLocal();
           saveDbLocal();
           syncTerakhirMs = Date.now();
+          if (!adaEditanLokal) nilaiBelumDisimpan = false;
           sukses = true;
           setSyncBadge('online', `Terhubung Sheets (${db.siswa.length} Siswa)`);
         } else {
@@ -1317,7 +1325,7 @@
     // agar ketikan yang belum disimpan tidak tertimpa.
     const TAB_INPUT = ['input-nilai', 'walas-input'];
     async function segarkanOtomatis() {
-      if (!GAS_WEB_APP_URL || !currentUser || document.hidden || syncSedangJalan) return;
+      if (!GAS_WEB_APP_URL || !currentUser || document.hidden || syncSedangJalan || nilaiBelumDisimpan) return;
       if (TAB_INPUT.includes(currentTab)) return;
       if (!document.getElementById('modal-ganti-password').classList.contains('hidden')) return;
       const ok = await syncFromGoogleSheets();
@@ -1325,7 +1333,8 @@
     }
     async function segarkanManual() {
       if (!GAS_WEB_APP_URL) { alert("URL Google Sheets belum diatur."); return; }
-      if (TAB_INPUT.includes(currentTab) && !confirm("Muat ulang dari Google Sheets? Perubahan di halaman ini yang belum disimpan akan hilang.")) return;
+      if ((nilaiBelumDisimpan || TAB_INPUT.includes(currentTab)) && !confirm("Muat ulang dari Google Sheets? Perubahan/impor nilai yang belum disimpan akan hilang.")) return;
+      nilaiBelumDisimpan = false;
       const ok = await syncFromGoogleSheets();
       if (ok && currentUser) navigate(currentTab);
     }
@@ -1513,7 +1522,7 @@
     function navigate(tabId) {
       const tabSebelumnya = currentTab;
       currentTab = tabId;
-      if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && TAB_INPUT.includes(tabId) && !syncSedangJalan && Date.now() - syncTerakhirMs > 15000) {
+      if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && TAB_INPUT.includes(tabId) && !syncSedangJalan && !nilaiBelumDisimpan && Date.now() - syncTerakhirMs > 15000) {
         // Ambil nilai terbaru dari guru lain sebelum halaman input ditampilkan
         syncFromGoogleSheets().then(ok => { if (ok && currentTab === tabId) navigate(tabId); });
       }
@@ -2314,52 +2323,82 @@
     function handleImportNilaiExcel(event) {
       const file = event.target.files && event.target.files[0];
       if (!file) return;
-      if (typeof XLSX === "undefined") { alert("Library Excel belum termuat."); return; }
+      if (typeof XLSX === "undefined") { alert("Library Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi."); event.target.value = ""; return; }
       const reader = new FileReader();
       reader.onload = e => {
         try {
           const wb = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
-          const ws = wb.Sheets[wb.SheetNames[0]];
-          const data = XLSX.utils.sheet_to_json(ws, { defval: "", raw: false });
-          if (!data.length) throw new Error("Sheet Excel tidak berisi data.");
-          const norm = v => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+          const normH = v => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          // Pilih sheet: "Template Nilai" bila ada, selain itu sheet pertama yang punya kolom NIS
+          let data = null;
+          const urutan = [...wb.SheetNames].sort((a, b) => (normH(b) === "templatenilai") - (normH(a) === "templatenilai"));
+          for (const nm of urutan) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[nm], { defval: "", raw: false });
+            if (rows.length && Object.keys(rows[0]).some(k => normH(k) === "nis")) { data = rows; break; }
+          }
+          if (!data) throw new Error("Kolom NIS tidak ditemukan pada sheet mana pun. Gunakan template dari aplikasi (tombol Unduh Template).");
+
           const headerMap = {};
-          Object.keys(data[0]).forEach(k => headerMap[norm(k)] = k);
+          Object.keys(data[0]).forEach(k => { headerMap[normH(k)] = k; });
+          const cari = (...alias) => { for (const a of alias) if (headerMap[a]) return headerMap[a]; return null; };
           const nisKey = headerMap["nis"];
-          if (!nisKey) throw new Error("Kolom NIS tidak ditemukan. Gunakan template dari aplikasi.");
           const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
           const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
-          const siswaByNis = new Map(getFilteredSiswa().map(s => [String(s.nis).trim(), s]));
-          let updated = 0, skipped = 0, invalid = 0;
+
+          // Kolom nilai yang dikenali
+          const kolF = [], kolS = [];
+          for (let i = 1; i <= cfg.jumlahFormatif; i++) kolF.push(cari("formatif" + i, "f" + i));
+          for (let i = 1; i <= cfg.jumlahTp; i++) kolS.push(cari("sumatiftp" + i, "sumatiflm" + i, "sumatiflingkupmateri" + i, "sumatif" + i, "lm" + i));
+          const kolSA = cfg.pakaiSumatifAkhir ? cari("sumatifakhir", "sas", "sumatifakhirsemester") : null;
+          if (!kolF.some(Boolean) && !kolS.some(Boolean) && !kolSA) {
+            throw new Error("Kolom nilai (Formatif 1, Sumatif TP1, Sumatif Akhir, ...) tidak ditemukan.\nKolom terbaca: " + Object.keys(data[0]).join(", ") + "\n\nJumlah formatif/TP di aplikasi saat ini: " + cfg.jumlahFormatif + " formatif, " + cfg.jumlahTp + " TP. Unduh template baru bila pengaturan sudah diubah.");
+          }
+          // Kolom lebih banyak daripada pengaturan aplikasi
+          const kolLebih = Object.keys(headerMap).filter(h => {
+            let m = h.match(/^formatif(\d+)$/); if (m && Number(m[1]) > cfg.jumlahFormatif) return true;
+            m = h.match(/^sumatiftp(\d+)$/); return !!(m && Number(m[1]) > cfg.jumlahTp);
+          }).map(h => headerMap[h]);
+
+          const normNis = v => String(v ?? "").trim().replace(/^'+/, "").replace(/\.0+$/, "");
+          const normKelas = v => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const siswaKelas = new Map(getFilteredSiswa().map(s => [normNis(s.nis), s]));
+          const semuaNis = new Set(db.siswa.map(s => normNis(s.nis)));
+          const kolKelas = headerMap["kelas"], kolMapel = headerMap["matapelajaran"] || headerMap["mapel"];
+          let updated = 0, kosong = 0, invalid = 0, mapelBeda = 0;
+          const tdkDitemukan = [], kelasLain = [], contohInvalid = [];
+          const skor = (v, label, nama) => {
+            if (v === "" || v === null || v === undefined) return null;
+            const n = Number(String(v).replace("%", "").replace(",", ".").trim());
+            if (!Number.isFinite(n) || n < 0 || n > 100) { invalid++; if (contohInvalid.length < 5) contohInvalid.push(`${nama} – ${label}: "${v}"`); return null; }
+            return n;
+          };
           data.forEach(row => {
-            const nis = String(row[nisKey] ?? "").trim();
-            if (!nis) { skipped++; return; }
-            const s = siswaByNis.get(nis);
-            if (!s) { skipped++; return; }
-            const rowKelas = headerMap["kelas"] ? String(row[headerMap["kelas"]] || "").trim() : selectedKelas;
-            const rowMapel = headerMap["mata pelajaran"] ? String(row[headerMap["mata pelajaran"]] || "").trim() : mapelAktif;
-            if (rowKelas && rowKelas !== selectedKelas) { skipped++; return; }
-            if (rowMapel && rowMapel !== mapelAktif) { skipped++; return; }
+            const nis = normNis(row[nisKey]);
+            if (!nis) { kosong++; return; }
+            const s = siswaKelas.get(nis);
+            if (!s) { (semuaNis.has(nis) ? kelasLain : tdkDitemukan).push(nis); return; }
+            if (kolMapel && String(row[kolMapel] || "").trim() && normH(row[kolMapel]) !== normH(mapelAktif)) { mapelBeda++; return; }
             ensureSiswaDefaults(s);
             const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || {}, cfg);
-            const applyScore = (label, setter) => {
-              const key = headerMap[norm(label)];
-              if (!key || row[key] === "") return;
-              const raw = String(row[key]).replace(",", ".").trim();
-              const n = Number(raw);
-              if (!Number.isFinite(n) || n < 0 || n > 100) { invalid++; return; }
-              setter(n);
-            };
-            for (let i = 0; i < cfg.jumlahFormatif; i++) applyScore(`Formatif ${i + 1}`, n => d.formatif[i] = n);
-            for (let i = 0; i < cfg.jumlahTp; i++) applyScore(`Sumatif TP${i + 1}`, n => d.sumatifLingkup[i] = n);
-            if (cfg.pakaiSumatifAkhir) applyScore("Sumatif Akhir", n => d.sumatifAkhir = n);
+            kolF.forEach((k, i) => { if (!k) return; const n = skor(row[k], `Formatif ${i + 1}`, s.nama); if (n !== null) d.formatif[i] = n; });
+            kolS.forEach((k, i) => { if (!k) return; const n = skor(row[k], `Sumatif TP${i + 1}`, s.nama); if (n !== null) d.sumatifLingkup[i] = n; });
+            if (kolSA) { const n = skor(row[kolSA], "Sumatif Akhir", s.nama); if (n !== null) d.sumatifAkhir = n; }
             d.nilai = hitungNilaiAkhirFleksibel(d, cfg).nilaiAkhir;
             s.nilaiMapel[mapelAktif] = d;
             updated++;
           });
+          if (updated > 0) nilaiBelumDisimpan = true;
           navigate('input-nilai');
           lucide.createIcons();
-          alert(`Impor nilai selesai.\nSiswa diperbarui: ${updated}\nBaris dilewati (NIS/kelas/mapel tidak cocok): ${skipped}\nNilai tidak valid (di luar 0–100): ${invalid}\n\nPeriksa kembali tabel, lalu klik Simpan Nilai.`);
+          const baris = [`Impor nilai selesai (${mapelAktif} – ${selectedKelas}).`, `Siswa diperbarui: ${updated}`];
+          if (tdkDitemukan.length) baris.push(`NIS tidak ada di data siswa: ${tdkDitemukan.length} (${tdkDitemukan.slice(0, 5).join(", ")}${tdkDitemukan.length > 5 ? ", ..." : ""})`);
+          if (kelasLain.length) baris.push(`NIS milik kelas lain, dilewati: ${kelasLain.length}. Pilih kelas tersebut lalu impor ulang.`);
+          if (mapelBeda) baris.push(`Baris dengan mata pelajaran berbeda dari "${mapelAktif}", dilewati: ${mapelBeda}`);
+          if (invalid) baris.push(`Nilai tidak valid (bukan angka 0–100): ${invalid}\n  ${contohInvalid.join("\n  ")}`);
+          if (kolLebih.length) baris.push(`Kolom ini tidak diproses karena melebihi pengaturan di aplikasi: ${kolLebih.join(", ")}. Ubah Jumlah TP/Formatif lebih dulu.`);
+          if (updated === 0) baris.push("Tidak ada nilai yang masuk. Pastikan kelas dan mata pelajaran di aplikasi sama dengan isi file.");
+          alert(baris.join("\n"));
+          if (updated > 0 && confirm("Nilai hasil impor baru ada di layar dan belum tersimpan.\nSimpan sekarang ke Google Sheets?")) simpanNilaiKeServer();
         } catch (err) { alert("Gagal mengimpor Excel: " + err.message); }
         finally { event.target.value = ""; }
       };
@@ -2372,6 +2411,7 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" }, cfg);
+      nilaiBelumDisimpan = true;
       const num = Math.max(0, Math.min(100, Number(val) || 0));
       if (jenis === 'f') d.formatif[idx] = num;
       if (jenis === 's') d.sumatifLingkup[idx] = num;
@@ -2428,12 +2468,14 @@
     function updateNilaiAngka(nis, val) {
       const s = db.siswa.find(x => x.nis === nis);
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      nilaiBelumDisimpan = true;
       if (s && s.nilaiMapel[mapelAktif]) s.nilaiMapel[mapelAktif].nilai = parseInt(val) || 0;
     }
 
     function updateDeskripsiManual(nis, val) {
       const s = db.siswa.find(x => x.nis === nis);
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      nilaiBelumDisimpan = true;
       if (s && s.nilaiMapel[mapelAktif]) s.nilaiMapel[mapelAktif].deskripsi = val;
     }
 
@@ -2461,6 +2503,7 @@
       setSyncBadge('loading', 'Menyimpan Nilai...');
       try {
         const res = await callGasPost({ action: "saveNilai", items });
+        nilaiBelumDisimpan = false;
         setSyncBadge('online', 'Nilai Tersimpan');
         alert(res.message || "Berhasil menyimpan nilai!");
       } catch (err) {
