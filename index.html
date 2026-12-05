@@ -3334,15 +3334,16 @@
       const b = s.biodata || {};
       const showDigital = db.sekolah.useDigitalSign !== false;
       const imgKepsek = (showDigital && db.sekolah.ttdKepsek)
-        ? `<img src="${db.sekolah.ttdKepsek}" alt="TTD Kepsek" style="height:56px;max-width:150px;object-fit:contain;margin:0 auto;display:block;position:relative;z-index:2;mix-blend-mode:multiply;">`
+        ? `<img src="${db.sekolah.ttdKepsek}" alt="TTD Kepsek" style="height:56px;max-width:150px;object-fit:contain;margin:0 0 0 22px;display:block;position:relative;z-index:3;mix-blend-mode:multiply;">`
         : '';
+      // Stempel digeser ke kiri sehingga menimpa sudut kanan-bawah pas foto (cap basah mengenai foto)
       const imgStempel = (showDigital && db.sekolah.stempelSekolah)
-        ? `<img src="${db.sekolah.stempelSekolah}" alt="Stempel" style="height:62px;max-width:88px;object-fit:contain;position:absolute;left:14%;top:-4px;opacity:0.85;z-index:1;pointer-events:none;mix-blend-mode:multiply;">`
+        ? `<img src="${db.sekolah.stempelSekolah}" alt="Stempel" style="height:80px;max-width:96px;object-fit:contain;position:absolute;left:-46px;top:-2px;opacity:0.88;z-index:2;pointer-events:none;mix-blend-mode:multiply;">`
         : '';
 
       const fotoHtml = b.foto
-        ? `<img src="${b.foto}" alt="Foto ${s.nama}" style="width:113px;height:151px;object-fit:cover;border:1px solid #000;display:block;">`
-        : `<div style="width:113px;height:151px;border:1px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10pt;padding:6px;">Pas Foto<br>3 x 4</div>`;
+        ? `<img src="${b.foto}" alt="Foto ${s.nama}" style="width:113px;height:151px;object-fit:cover;border:1px solid #000;display:block;position:relative;z-index:1;">`
+        : `<div style="width:113px;height:151px;border:1px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10pt;padding:6px;position:relative;z-index:1;">Pas Foto<br>3 x 4</div>`;
 
       return `
         <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
@@ -3378,15 +3379,15 @@
             <tr><td class="py-0.5">17.</td><td class="py-0.5">Pekerjaan Wali Peserta Didik</td><td>:</td><td>${b.pekerjaanWali || '-'}</td></tr>
           </table>
 
-          <div class="mt-10 flex items-end justify-between px-4 text-xs">
-            <div class="pl-12">
+          <div class="mt-10 flex items-end justify-end text-xs" style="padding-right:36px;">
+            <div>
               ${fotoHtml}
             </div>
-            <div class="text-left min-w-[230px]">
-              <p>Pemangkat, ${db.sekolah.tanggalRapor}</p>
-              <p>Kepala Sekolah,</p>
-              <div class="h-16 flex items-center justify-center relative my-1">${imgStempel}${imgKepsek}</div>
-              <p class="font-bold underline">${db.sekolah.kepsek}</p>
+            <div class="text-left" style="min-width:210px;margin-left:6px;">
+              <p style="padding-left:22px;">Pemangkat, ${db.sekolah.tanggalRapor}</p>
+              <p style="padding-left:22px;">Kepala Sekolah,</p>
+              <div class="h-16 relative my-1" style="display:flex;align-items:center;">${imgStempel}${imgKepsek}</div>
+              <p class="font-bold underline" style="padding-left:22px;">${db.sekolah.kepsek}</p>
             </div>
           </div>
         </div>
