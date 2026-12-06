@@ -702,8 +702,11 @@
       "Seni, Budaya, dan Prakarya"
     ];
     const MAPEL_PILIHAN = ["Koding dan Kecerdasan Artifisial"];
-    const MAPEL_MULOK = ["Muatan Lokal"];
-    // Bimbingan dan Konseling: layanan tersendiri (bukan Muatan Lokal), dicetak pada kelompok pilihan/muatan lokal.
+    const MAPEL_MULOK = ["Bahasa Mandarin"];
+    // Mapel "Muatan Lokal" diganti "Bahasa Mandarin": nama lama dialihkan otomatis agar nilai/TP lama tidak hilang.
+    const ALIAS_MAPEL = { "Muatan Lokal": "Bahasa Mandarin" };
+    const am = m => { const k = String(m == null ? "" : m).trim(); return ALIAS_MAPEL[k] || m; };
+    // Bimbingan dan Konseling: layanan tersendiri, dicetak pada kelompok pilihan/Bahasa Mandarin.
     const MAPEL_BK = ["Bimbingan dan Konseling"];
 
     function detectTingkatKelas(kelas = "") {
@@ -883,7 +886,7 @@
         if (!saved || typeof saved !== 'object') return;
         const want = f => !onlyFields || onlyFields.includes(f);
         if (!onlyFields) {
-          if (Array.isArray(saved.tpList)) db.tpList = saved.tpList;
+          if (Array.isArray(saved.tpList)) db.tpList = saved.tpList.map(t => ({ ...t, mapel: am(t.mapel) }));
           if (Array.isArray(saved.users) && saved.users.length) db.users = saved.users;
         }
         const map = saved.siswa || {};
@@ -892,7 +895,7 @@
           if (!x) return;
           if (want('nilaiMapel') && x.nilaiMapel) {
             const mapelSah = new Set(getMapelForContext(`${s.kelas || ""} ${s.jurusan || ""}`));
-            Object.keys(x.nilaiMapel).forEach(m => { if (mapelSah.has(m)) s.nilaiMapel[m] = x.nilaiMapel[m]; });
+            Object.keys(x.nilaiMapel).forEach(m => { const mm = am(m); if (mapelSah.has(mm) && (mm === m || !x.nilaiMapel[mm])) s.nilaiMapel[mm] = x.nilaiMapel[m]; });
           }
           if (want('absensi') && x.absensi) s.absensi = x.absensi;
           if (want('ekskul') && Array.isArray(x.ekskul) && x.ekskul.length) s.ekskul = x.ekskul;
@@ -1192,7 +1195,7 @@
           if (json.data.tpList && json.data.tpList.length > 0) {
             db.tpList = json.data.tpList.map(t => ({
               id: String(t.id_tp),
-              mapel: String(t.mapel || "Matematika"),
+              mapel: String(am(t.mapel || "Matematika")),
               teks: String(t.deskripsi_tp),
               ...(t.teacher_key ? { teacherKey: String(t.teacher_key) } : {}),
               ...(t.kelas ? { kelas: String(t.kelas) } : {})
@@ -1217,7 +1220,7 @@
                 }
               });
               nilaiRows.filter(n => String(n.nis).trim() === nisStr).forEach(n => {
-                s.nilaiMapel[n.mapel] = {
+                s.nilaiMapel[am(n.mapel)] = {
                   nilai: Number(n.nilai_akhir) || 0,
                   tercapai: n.tp_tercapai ? String(n.tp_tercapai).split(",").map(x => x.trim()).filter(Boolean) : [],
                   perluBimbingan: n.tp_bimbingan ? String(n.tp_bimbingan).split(",").map(x => x.trim()).filter(Boolean) : [],
@@ -2790,20 +2793,20 @@
           ]
         }
       },
-      "Muatan Lokal": {
-        cp: "Peserta didik mampu mengenal, memahami, dan melestarikan potensi serta keunikan daerah (seni budaya, bahasa, keterampilan, dan teknologi lokal) sesuai ketentuan satuan pendidikan.",
+      "Bahasa Mandarin": {
+        cp: "Peserta didik mampu menyimak, berbicara, membaca, dan menulis dalam bahasa Mandarin sederhana untuk berkomunikasi dalam situasi sehari-hari, serta mengenal budaya Tionghoa.",
         atpByKelas: {
           VII: [
-            "mengenali potensi dan keunikan budaya daerah setempat",
-            "menunjukkan sikap menghargai dan melestarikan kearifan lokal"
+            "menyapa, memperkenalkan diri, dan menyebutkan angka serta benda di sekitar dalam bahasa Mandarin",
+            "melafalkan dan menulis pinyin serta karakter Mandarin dasar dengan benar"
           ],
           VIII: [
-            "menjelaskan nilai-nilai kearifan lokal dalam kehidupan masyarakat setempat",
-            "mempraktikkan keterampilan atau kegiatan khas daerah dengan baik"
+            "bercakap sederhana tentang keluarga, sekolah, dan kegiatan sehari-hari dalam bahasa Mandarin",
+            "membaca dan menulis kalimat pendek berhuruf Mandarin dengan benar"
           ],
           IX: [
-            "menganalisis peluang pengembangan potensi lokal bagi masyarakat",
-            "menyajikan hasil kajian atau karya bertema budaya dan potensi daerah"
+            "berkomunikasi lisan dan tulis tentang topik sehari-hari dalam bahasa Mandarin dengan kalimat yang runtut",
+            "menjelaskan unsur budaya Tionghoa yang dikenal dan menggunakannya dalam komunikasi sederhana"
           ]
         }
       }
@@ -3592,7 +3595,7 @@
             </thead>
             <tbody>
               ${mapelTerisi.wajib.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Kelompok Mata Pelajaran Wajib</td></tr>${renderRows(mapelTerisi.wajib, 1)}` : ""}
-              ${mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan, Muatan Lokal &amp; BK</td></tr>${renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1)}` : ""}
+              ${mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan, Bahasa Mandarin &amp; BK</td></tr>${renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1)}` : ""}
               ${!mapelTerisi.wajib.length && !mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran belum diisi.</td></tr>` : ""}
             </tbody>
           </table>
