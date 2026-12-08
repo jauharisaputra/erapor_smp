@@ -1380,10 +1380,12 @@
           const authRes = await callGasPost({ action: "login", username, password });
           if (authRes && authRes.status === "ok" && authRes.user) {
             gasSucceeded = true;
-            const resolvedRole = authRes.user.role || role;
+            const resolvedRole = authRes.user.role || localMatchedUser?.role;
+            if (!Object.hasOwn(roleNames, resolvedRole)) throw new Error("Peran akun tidak valid");
             currentUser = {
               nama: authRes.user.nama || localMatchedUser?.nama || "Jauhari Saputra, S.Kom.",
               role: resolvedRole,
+              ampu: authRes.user.ampu || localMatchedUser?.ampu || "",
               roleLabel: roleNames[resolvedRole] || roleNames[role],
               semester: semester
             };
@@ -1406,10 +1408,12 @@
 
       if (!currentUser) {
         if (localMatchedUser) {
-          const activeRole = role || localMatchedUser.role || "admin";
+          const activeRole = localMatchedUser.role;
+          if (!Object.hasOwn(roleNames, activeRole)) { alert("Peran akun tidak valid."); return; }
           currentUser = {
             nama: localMatchedUser.nama,
             role: activeRole,
+            ampu: localMatchedUser.ampu || "",
             roleLabel: roleNames[activeRole] || roleNames.admin,
             semester: semester
           };
@@ -1500,17 +1504,44 @@
       document.getElementById('login-screen').classList.remove('hidden');
     }
 
-    function renderSidebar() {
-      const menus = [
+    const menuAkses = [
         { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', roles: ['guru', 'walas', 'admin'] },
         { id: 'input-nilai', label: 'Nilai Akademik & TP', icon: 'edit-3', roles: ['guru', 'walas', 'admin'] },
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
-        { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['guru', 'walas', 'admin'] },
+        { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
-        { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['guru', 'walas', 'admin'] }
+        { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
       ];
-
+    const menuKelasWalas = ['walas-input', 'leger', 'cetak-rapor'];
+    function bolehMenu(tab) {
+      return !!currentUser && menuAkses.some(m => m.id === tab && m.roles.includes(currentUser.role));
+    }
+    function normalKelas(k) { return String(k || '').trim().toUpperCase().replace(/\s+/g, ''); }
+    function kelasWalasDiizinkan() {
+      if (!currentUser) return [];
+      if (currentUser.role === 'admin') return getDaftarKelas();
+      if (currentUser.role !== 'walas') return [];
+      const akun = db.users.find(u => String(u.username).trim().toLowerCase() === String(currentUser.loginUsername || '').trim().toLowerCase());
+      const ampu = String(akun ? akun.ampu : currentUser.ampu || '');
+      const cocok = [...ampu.matchAll(/\bwali\s+kelas\s+(VII[I]?|IX|[789])\s*[- ]?\s*([A-Z0-9]+)\b/gi)];
+      const kode = cocok.map(m => normalKelas(({7:'VII',8:'VIII',9:'IX'}[m[1]] || m[1]) + m[2]));
+      return getDaftarKelas().filter(k => kode.includes(normalKelas(k).replace(/^7/, 'VII').replace(/^8/, 'VIII').replace(/^9/, 'IX')));
+    }
+    function bolehKelasWalas(kelas) {
+      return !!currentUser && kelasWalasDiizinkan().includes(kelas);
+    }
+    function siapkanKelasWalas(container, tab) {
+      const daftar = bolehMenu(tab) ? kelasWalasDiizinkan() : [];
+      if (!daftar.length) {
+        container.innerHTML = '<div class="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">Akses tidak tersedia. Hubungi admin untuk memastikan Ampu wali kelas dan data rombel sudah benar.</div>';
+        return null;
+      }
+      if (!daftar.includes(selectedKelas)) selectedKelas = daftar[0];
+      return daftar;
+    }
+    function renderSidebar() {
+      const menus = menuAkses;
       const container = document.getElementById('sidebar-menu');
       container.innerHTML = menus
         .filter(m => m.roles.includes(currentUser.role))
@@ -1524,6 +1555,7 @@
     }
 
     function navigate(tabId) {
+      if (!bolehMenu(tabId)) { if (currentUser) alert('Akses menu ditolak.'); return; }
       const tabSebelumnya = currentTab;
       currentTab = tabId;
       if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && (TAB_INPUT.includes(tabId) || tabId === 'leger') && !syncSedangJalan && !nilaiBelumDisimpan && Date.now() - syncTerakhirMs > 15000) {
@@ -3039,7 +3071,8 @@
 
     // ==================== VIEW 3: INPUT WALI KELAS ====================
     function renderWalasInput(container) {
-      const daftarKelas = getDaftarKelas();
+      const daftarKelas = siapkanKelasWalas(container, 'walas-input');
+      if (!daftarKelas) return;
       if (selectedKelas === 'ALL' && daftarKelas.length > 0) selectedKelas = daftarKelas[0];
       const siswaList = getFilteredSiswa();
       const kelasOptions = daftarKelas.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('');
@@ -3449,7 +3482,8 @@
       return { html: `<table class="border-collapse text-xs w-full"><thead>${head}</thead><tbody>${body}</tbody></table>`, jumlahSiswa: baris.length, n, mapel };
     }
     function renderLeger(container) {
-      const daftar = getDaftarKelas();
+      const daftar = siapkanKelasWalas(container, 'leger');
+      if (!daftar) return;
       if (selectedKelas === 'ALL' && daftar.length) selectedKelas = daftar[0];
       const t = legerTabelHtml(selectedKelas);
       container.innerHTML = `
@@ -3484,6 +3518,7 @@
         </div>`;
     }
     function unduhLegerExcel() {
+      if (!bolehMenu('leger') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Periksa koneksi internet.'); return; }
       const { baris, mapel, n } = dataLeger(selectedKelas);
       const urut = [...baris].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(a.s.nama).localeCompare(String(b.s.nama)));
@@ -3496,6 +3531,7 @@
       XLSX.writeFile(wb, `Leger_${String(selectedKelas).replace(/\s+/g, '_')}.xlsx`);
     }
     function cetakLeger() {
+      if (!bolehMenu('leger') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       const t = legerTabelHtml(selectedKelas);
       const w = window.open('', '_blank');
       if (!w) { alert('Pop-up diblokir. Izinkan pop-up untuk mencetak leger.'); return; }
@@ -3768,7 +3804,8 @@
     }
 
     function renderCetakRapor(container) {
-      const daftarKelas = getDaftarKelas();
+      const daftarKelas = siapkanKelasWalas(container, 'cetak-rapor');
+      if (!daftarKelas) return;
       if (selectedKelas === 'ALL' && daftarKelas.length > 0) selectedKelas = daftarKelas[0];
       const siswaList = getFilteredSiswa();
       const walasInfo = getWalasInfoForKelas(selectedKelas);
@@ -4292,8 +4329,8 @@
     }
 
     function updatePreviewRapor(nis) {
-      const s = db.siswa.find(x => x.nis === nis) || db.siswa[0];
-      if (!s) return;
+      const s = db.siswa.find(x => x.nis === nis && x.kelas === selectedKelas);
+      if (!s || !bolehMenu('cetak-rapor') || !bolehKelasWalas(s.kelas)) return;
       const banner = document.getElementById('print-status-banner');
       if (banner) banner.classList.add('hidden');
       document.getElementById('print-area').innerHTML = buildSingleRaporHtml(s, true);
@@ -4305,12 +4342,15 @@
     }
 
     function cetakRaporSatuan() {
+      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       const sel = document.getElementById('select-siswa-rapor');
-      if (sel && sel.value) updatePreviewRapor(sel.value);
+      if (!sel || !db.siswa.some(s => s.nis === sel.value && s.kelas === selectedKelas)) return;
+      updatePreviewRapor(sel.value);
       window.print();
     }
 
     function cetakRaporSekelas() {
+      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) {
         alert("Tidak ada data siswa pada kelas yang dipilih.");
