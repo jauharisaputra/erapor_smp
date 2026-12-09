@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e-Rapor SMP · Uji izin</title>
+</head>
+<body>
+  <main>
+    <h1>Uji izin e-Rapor SMP</h1>
+    <button type="button" id="session">Periksa sesi Google</button>
+    <p id="status" role="status">Sesi belum diperiksa.</p>
+    <fieldset id="actions" hidden disabled>
+      <legend>Aksi data simulasi</legend>
+      <p><label>ID kelas <input id="class-id"></label></p>
+      <p><label>ID mapel <input id="subject-id"></label></p>
+      <button type="button" data-view="grades">Baca nilai mapel</button>
+      <button type="button" data-view="report">Baca laporan kelas</button>
+      <button type="button" data-view="accounts">Baca daftar akun</button>
+      <form id="grade">
+        <p><label>ID siswa <input id="student-id" required></label></p>
+        <p><label>Nilai <input id="score" type="number" min="0" max="100" required></label></p>
+        <button>Simpan nilai simulasi</button>
+      </form>
+    </fieldset>
+    <pre id="result"></pre>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const actions = $('actions');
+    let sessionReady = false;
+
+    function resetSession() {
+      sessionReady = false;
+      actions.hidden = true;
+      actions.disabled = true;
+      $('result').textContent = '';
+    }
+
+    function rpc(action, request = {}) {
+      return new Promise((resolve, reject) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).eraporApi(action, request);
+      });
+    }
+
+    $('session').addEventListener('click', async () => {
+      resetSession();
+      $('session').disabled = true;
+      try {
+        const res = await rpc('session');
+        if (!res.ok) {
+          $('status').textContent = 'Sesi ditolak (' + res.code + ').';
+          return;
+        }
+        sessionReady = true;
+        $('status').textContent = 'Sesi aktif sebagai ' + res.data.role + '.';
+        actions.hidden = false;
+        for (const button of actions.querySelectorAll('[data-view]')) {
+          button.hidden = (button.dataset.view === 'report' && res.data.role === 'guru') ||
+            (button.dataset.view === 'accounts' && res.data.role !== 'admin');
+        }
+        actions.disabled = false;
+      } catch {
+        $('status').textContent = 'Server uji tidak tersedia.';
+      } finally {
+        $('session').disabled = false;
+      }
+    });
+
+    async function jalankan(action, request) {
+      if (!sessionReady || actions.disabled) return;
+      actions.disabled = true;
+      $('session').disabled = true;
+      $('result').textContent = '';
+      try {
+        const res = await rpc(action, request);
+        if (!res.ok) {
+          if (['DISABLED', 'UNAUTHENTICATED', 'FORBIDDEN'].includes(res.code)) resetSession();
+          $('status').textContent = 'Permintaan ditolak (' + res.code + ').';
+          return;
+        }
+        $('status').textContent = 'Permintaan berhasil.';
+        $('result').textContent = JSON.stringify(res.data, null, 2);
+      } catch {
+        resetSession();
+        $('status').textContent = 'Server uji tidak tersedia.';
+      } finally {
+        actions.disabled = !sessionReady;
+        $('session').disabled = false;
+      }
+    }
+
+    for (const button of actions.querySelectorAll('[data-view]')) {
+      button.addEventListener('click', () => jalankan('getAll', {
+        view: button.dataset.view, classId: $('class-id').value.trim(), subjectId: $('subject-id').value.trim()
+      }));
+    }
+
+    $('grade').addEventListener('submit', event => {
+      event.preventDefault();
+      jalankan('saveNilai', { items: [{
+        studentId: $('student-id').value.trim(), subjectId: $('subject-id').value.trim(), score: $('score').valueAsNumber
+      }] });
+    });
+  </script>
+</body>
+</html>

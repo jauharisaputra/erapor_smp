@@ -1119,8 +1119,14 @@
     }
 
     // ==================== API HELPER (GOOGLE APPS SCRIPT) ====================
+    let gasLoginUrl = null;
+    function adaLoginGas() {
+      return !!(currentUser && gasLoginUrl && gasLoginUrl === GAS_WEB_APP_URL);
+    }
+
     async function callGasPost(payload) {
       if (!GAS_WEB_APP_URL) return null;
+      if (payload.action !== 'login' && !adaLoginGas()) throw new Error('Masuk ke server sebelum menyinkronkan data.');
       const res = await fetch(GAS_WEB_APP_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -1141,7 +1147,10 @@
         setSyncBadge('local', 'Mode Lokal (Belum Terhubung GAS)');
         return false;
       }
+      if (!adaLoginGas()) return false;
       if (syncSedangJalan) return false;
+      const penggunaSinkron = currentUser;
+      const urlSinkron = GAS_WEB_APP_URL;
       syncSedangJalan = true;
       let sukses = false;
       // Salinan data lokal: data yang belum ada di Sheets tidak boleh hilang (akan dimigrasikan ke Sheets).
@@ -1150,25 +1159,15 @@
       const lokalTp = Array.isArray(db.tpList) ? db.tpList.slice() : [];
       try {
         setSyncBadge('loading', 'Memuat dari Google Sheets...');
-        const res = await fetch(`${GAS_WEB_APP_URL}?action=getAll`);
+        const res = await fetch(`${urlSinkron}?action=getAll`);
         const json = await res.json();
+        if (currentUser !== penggunaSinkron || !adaLoginGas() || GAS_WEB_APP_URL !== urlSinkron) return false;
         const kelasSheet = ((json && json.data && json.data.siswa) || []).map(r => String(r.kelas || '').trim().toUpperCase());
         const cocokSmp = kelasSheet.filter(k => /^(VII|VIII|IX)(\b|[ .\-_]|$)/.test(k)).length;
         if (json.status === 'ok' && json.data && kelasSheet.length > 0 && cocokSmp < kelasSheet.length * 0.5) {
           gasValid = false;
           gasInfoTolak = `kelas contoh di Sheets: "${kelasSheet[0]}"`;
-          if (GAS_WEB_APP_URL !== GAS_URL_BAWAAN) {
-            // Link yang tersimpan di browser ini salah (bukan database SMP): buang, pakai link bawaan sekolah,
-            // dan kembalikan daftar akun ke bawaan karena bisa tercemar data Sheets yang salah.
-            console.warn('URL tersimpan salah, kembali ke link bawaan sekolah.');
-            try { localStorage.removeItem('erapor_smp_gas_url'); } catch (_) {}
-            GAS_WEB_APP_URL = GAS_URL_BAWAAN;
-            gasValid = null;
-            db.users = PRESET_DATABASE_GURU.map(u => ({ ...u }));
-            saveDbLocal();
-            syncSedangJalan = false;
-            return await syncFromGoogleSheets();
-          }
+          gasLoginUrl = null;
           setSyncBadge('local', 'URL Sheets BUKAN database SMP (mode lokal)');
           console.warn(`getAll mengembalikan ${kelasSheet.length} siswa dengan kelas non-SMP: URL Apps Script salah?`);
           return false;
@@ -1328,7 +1327,7 @@
     // agar ketikan yang belum disimpan tidak tertimpa.
     const TAB_INPUT = ['input-nilai', 'walas-input'];
     async function segarkanOtomatis() {
-      if (!GAS_WEB_APP_URL || !currentUser || document.hidden || syncSedangJalan || nilaiBelumDisimpan) return;
+      if (!adaLoginGas() || document.hidden || syncSedangJalan || nilaiBelumDisimpan) return;
       if (TAB_INPUT.includes(currentTab)) return;
       if (!document.getElementById('modal-ganti-password').classList.contains('hidden')) return;
       const ok = await syncFromGoogleSheets();
@@ -1336,6 +1335,7 @@
     }
     async function segarkanManual() {
       if (!GAS_WEB_APP_URL) { alert("URL Google Sheets belum diatur."); return; }
+      if (!adaLoginGas()) { alert("Masuk kembali untuk menyinkronkan Google Sheets."); return; }
       if ((nilaiBelumDisimpan || TAB_INPUT.includes(currentTab)) && !confirm("Muat ulang dari Google Sheets? Perubahan/impor nilai yang belum disimpan akan hilang.")) return;
       nilaiBelumDisimpan = false;
       const ok = await syncFromGoogleSheets();
@@ -1348,6 +1348,7 @@
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();
       currentUser = null;
+      gasLoginUrl = null;
       const role = document.getElementById('login-role').value;
       const semester = document.getElementById('login-semester').value;
       const username = document.getElementById('login-user').value.trim();
@@ -1369,19 +1370,15 @@
              (String(u.password) === password || String(u.password).trim() === passwordTrim)
       );
 
-      let gasSucceeded = false;
-      if (GAS_WEB_APP_URL && gasValid === null) {
-        for (let i = 0; i < 40 && gasValid === null && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
-      }
-      if (GAS_WEB_APP_URL && gasValid !== false) {
+      if (GAS_WEB_APP_URL) {
+        const urlLogin = GAS_WEB_APP_URL;
         btn.disabled = true;
         btn.innerHTML = `<span class="animate-spin">⏳</span> Memverifikasi...`;
         try {
           const authRes = await callGasPost({ action: "login", username, password });
           if (authRes && authRes.status === "ok" && authRes.user) {
-            gasSucceeded = true;
-            const resolvedRole = authRes.user.role || localMatchedUser?.role;
-            if (!Object.hasOwn(roleNames, resolvedRole)) throw new Error("Peran akun tidak valid");
+            const resolvedRole = authRes.user.role;
+            if (GAS_WEB_APP_URL !== urlLogin || !Object.hasOwn(roleNames, resolvedRole)) throw new Error("Respons login tidak valid");
             currentUser = {
               nama: authRes.user.nama || localMatchedUser?.nama || "Jauhari Saputra, S.Kom.",
               role: resolvedRole,
@@ -1389,21 +1386,18 @@
               roleLabel: roleNames[resolvedRole] || roleNames[role],
               semester: semester
             };
-          } else if (authRes && authRes.status === "error") {
-            if (!localMatchedUser) {
-              alert(authRes.message || "Username atau password salah.");
-              btn.disabled = false;
-              btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
-              lucide.createIcons();
-              return;
-            }
+            gasLoginUrl = urlLogin;
+          } else {
+            alert("Server menolak login.");
+            return;
           }
         } catch (err) {
           console.warn("GAS login fallback ke mode lokal:", err);
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
+          lucide.createIcons();
         }
-        btn.disabled = false;
-        btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
-        lucide.createIcons();
       }
 
       if (!currentUser) {
@@ -1437,7 +1431,7 @@
       document.getElementById('app-screen').classList.remove('hidden');
 
       renderSidebar();
-      if (GAS_WEB_APP_URL) {
+      if (adaLoginGas()) {
         await syncFromGoogleSheets();
       } else {
         setSyncBadge('local', 'Mode Lokal Aktif');
@@ -1500,6 +1494,9 @@
 
     function logout() {
       currentUser = null;
+      gasLoginUrl = null;
+      filterMonitoring = {};
+      document.getElementById('main-content').replaceChildren();
       document.getElementById('app-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
     }
@@ -1507,29 +1504,47 @@
     const menuAkses = [
         { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', roles: ['guru', 'walas', 'admin'] },
         { id: 'input-nilai', label: 'Nilai Akademik & TP', icon: 'edit-3', roles: ['guru', 'walas', 'admin'] },
+        { id: 'monitoring-nilai', label: 'Monitoring Pengisian Nilai', icon: 'chart-column', roles: ['walas', 'admin'] },
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
         { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
         { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
       ];
-    const menuKelasWalas = ['walas-input', 'leger', 'cetak-rapor'];
     function bolehMenu(tab) {
       return !!currentUser && menuAkses.some(m => m.id === tab && m.roles.includes(currentUser.role));
     }
     function normalKelas(k) { return String(k || '').trim().toUpperCase().replace(/\s+/g, ''); }
+    function kodeRombel(kelas) {
+      const teks = String(kelas || '').trim();
+      if (!/^(?:VIII|VII|IX|[789])[ ._-]*[A-Z0-9]+$/i.test(teks) || /^(?:VIII|VII|IX|[789])$/i.test(teks)) return '';
+      return normalKelas(teks).replace(/[._-]/g, '').replace(/^[789]/, n => ({7:'VII',8:'VIII',9:'IX'}[n]));
+    }
+    function bagianAmpu(ampu) {
+      return String(ampu || '').split(/[;|\n]/).map(teks => teks.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    }
+    function kodeWaliKelas(teks) {
+      const cocok = /^wali\s+kelas\s+(.+)$/i.exec(teks);
+      return cocok ? kodeRombel(cocok[1]) : '';
+    }
     function kelasWalasDiizinkan() {
       if (!currentUser) return [];
       if (currentUser.role === 'admin') return getDaftarKelas();
       if (currentUser.role !== 'walas') return [];
-      const akun = db.users.find(u => String(u.username).trim().toLowerCase() === String(currentUser.loginUsername || '').trim().toLowerCase());
-      const ampu = String(akun ? akun.ampu : currentUser.ampu || '');
-      const cocok = [...ampu.matchAll(/\bwali\s+kelas\s+(VII[I]?|IX|[789])\s*[- ]?\s*([A-Z0-9]+)\b/gi)];
-      const kode = cocok.map(m => normalKelas(({7:'VII',8:'VIII',9:'IX'}[m[1]] || m[1]) + m[2]));
-      return getDaftarKelas().filter(k => kode.includes(normalKelas(k).replace(/^7/, 'VII').replace(/^8/, 'VIII').replace(/^9/, 'IX')));
+      const akun = db.users.filter(u => String(u.username).trim().toLowerCase() === String(currentUser.loginUsername || '').trim().toLowerCase());
+      if (akun.length > 1 || (akun.length === 1 && akun[0].role !== 'walas')) return [];
+      const kode = new Set(bagianAmpu(akun.length ? akun[0].ampu : currentUser.ampu).map(kodeWaliKelas).filter(Boolean));
+      const daftar = getDaftarKelas();
+      return daftar.filter(kelas => {
+        const key = kodeRombel(kelas);
+        return kode.has(key) && daftar.filter(k => kodeRombel(k) === key).length === 1;
+      });
     }
     function bolehKelasWalas(kelas) {
       return !!currentUser && kelasWalasDiizinkan().includes(kelas);
+    }
+    function bolehAksesRombel(tab, kelas) {
+      return bolehMenu(tab) && bolehKelasWalas(kelas);
     }
     function siapkanKelasWalas(container, tab) {
       const daftar = bolehMenu(tab) ? kelasWalasDiizinkan() : [];
@@ -1575,6 +1590,7 @@
       const titles = {
         'dashboard': 'Dashboard e-Rapor SMP',
         'input-nilai': 'Input Nilai Akhir & Capaian Kompetensi (Fase D)',
+        'monitoring-nilai': 'Monitoring Pengisian Nilai',
         'walas-input': 'Input Data Wali Kelas (Absensi, Ekskul, Kenaikan Kelas)',
         'leger': 'Leger Nilai Kelas & Peringkat',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
@@ -1586,6 +1602,7 @@
       const content = document.getElementById('main-content');
       if (tabId === 'dashboard') renderDashboard(content);
       if (tabId === 'input-nilai') renderInputNilai(content);
+      if (tabId === 'monitoring-nilai') renderMonitoringNilai(content);
       if (tabId === 'walas-input') renderWalasInput(content);
       if (tabId === 'leger') renderLeger(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
@@ -1603,6 +1620,276 @@
     function getFilteredSiswa() {
       if (selectedKelas === 'ALL') return db.siswa;
       return db.siswa.filter(s => s.kelas === selectedKelas);
+    }
+
+    // ==================== DATA MONITORING PENGISIAN NILAI ====================
+    const statusMonitoring = {
+      belum: { label: 'Belum mulai', warna: '#b91c1c' },
+      proses: { label: 'Sedang mengisi', warna: '#1d4ed8' },
+      selesai: { label: 'Sudah selesai', warna: '#047857' }
+    };
+
+    function bacaPenugasanMonitoring(ampu, rombelPerKode) {
+      const tugas = [];
+      const tercatat = new Set();
+      let ambigu = false;
+      for (const teks of bagianAmpu(ampu)) {
+        if (kodeWaliKelas(teks) || /^(?:Administrator Aplikasi e-Rapor|Kepala Sekolah|Waka Kurikulum|Waka Kesiswaan)$/i.test(teks)) continue;
+        const penugasan = teks.replace(/^guru(?:\s+mata\s+pelajaran)?\s+/i, '');
+        const kunciAmpu = penugasan.toLowerCase();
+        const mapel = [...SEMUA_MAPEL, ...Object.keys(ALIAS_MAPEL)].find(m => {
+          const nama = m.toLowerCase();
+          return kunciAmpu.startsWith(nama + ' ') || kunciAmpu.startsWith(nama + ':');
+        });
+        if (!mapel) { ambigu = true; continue; }
+        const daftarKode = penugasan.slice(mapel.length).replace(/^\s*:?\s*(?:kelas\s+)?/i, '');
+        const semuaKelas = /^(?:semua|seluruh) kelas$/i.test(daftarKode);
+        const mapelAktif = am(mapel);
+        const rombel = semuaKelas ? getDaftarKelas().map(k => [k])
+          : daftarKode.split(/[,/&]|\bdan\b/i).map(k => rombelPerKode.get(kodeRombel(k.replace(/^\s*kelas\s+/i, ''))));
+        if (!rombel.length || rombel.some(k => k?.length !== 1 || !getMapelForContext(k[0]).includes(mapelAktif))) {
+          ambigu = true;
+          continue;
+        }
+        for (const [kelas] of rombel) {
+          const key = JSON.stringify([kelas, mapelAktif]);
+          if (tercatat.has(key)) continue;
+          tercatat.add(key);
+          tugas.push({ kelas, mapel: mapelAktif });
+        }
+      }
+      return { tugas, ambigu };
+    }
+
+    function statusPengisian(terisi, total) {
+      if (!terisi) return 'belum';
+      return terisi === total ? 'selesai' : 'proses';
+    }
+
+    function dataMonitoringNilai() {
+      const kelasDiizinkan = kelasWalasDiizinkan();
+      const ringkasan = { belum: 0, proses: 0, selesai: 0, perluVerifikasi: 0 };
+      const kelasTerpetakan = new Set();
+      const guru = [];
+      const statusUrut = Object.keys(statusMonitoring);
+      if (!kelasDiizinkan.length) return { guru, ringkasan, kelasTanpaPenugasan: [] };
+      // Seluruh rombel dipakai untuk mengenali kode sah, tetapi nilai dibaca hanya dalam cakupan akses.
+      const rombelPerKode = new Map();
+      for (const kelas of getDaftarKelas()) {
+        const kode = kodeRombel(kelas);
+        if (!kode) continue;
+        if (!rombelPerKode.has(kode)) rombelPerKode.set(kode, []);
+        rombelPerKode.get(kode).push(kelas);
+      }
+      const siswaPerKelas = new Map(kelasDiizinkan.map(kelas => [kelas, []]));
+      for (const siswa of db.siswa) siswaPerKelas.get(siswa.kelas)?.push(siswa);
+
+      for (const akun of db.users) {
+        if (!['guru', 'walas', 'admin'].includes(akun.role)) continue;
+        const penugasan = bacaPenugasanMonitoring(akun.ampu, rombelPerKode);
+        const tugas = penugasan.tugas.filter(t => siswaPerKelas.has(t.kelas)).map(({ kelas, mapel }) => {
+          kelasTerpetakan.add(kelas);
+          const siswa = siswaPerKelas.get(kelas);
+          const terisi = siswa.filter(s => {
+            const nilai = Number(s.nilaiMapel?.[mapel]?.nilai ?? s.nilaiMapel?.[mapel]?.nilai_akhir);
+            return Number.isFinite(nilai) && nilai > 0;
+          }).length;
+          const total = siswa.length;
+          return { kelas, mapel, total, terisi, belumTerisi: total - terisi, status: statusPengisian(terisi, total) };
+        });
+        if (!tugas.length) {
+          if (!penugasan.tugas.length && currentUser.role === 'admin' &&
+            (akun.role !== 'admin' || penugasan.ambigu)) ringkasan.perluVerifikasi++;
+          continue;
+        }
+        const { terisi, total } = tugas.reduce((jumlah, baris) => ({
+          terisi: jumlah.terisi + baris.terisi, total: jumlah.total + baris.total
+        }), { terisi: 0, total: 0 });
+        const status = statusPengisian(terisi, total);
+        ringkasan[penugasan.ambigu ? 'perluVerifikasi' : status]++;
+        guru.push({ nama: String(akun.nama || 'Guru tanpa nama'), status, tugas, perluVerifikasi: penugasan.ambigu });
+      }
+      guru.sort((a, b) => statusUrut.indexOf(a.status) - statusUrut.indexOf(b.status)
+        || a.nama.localeCompare(b.nama, 'id'));
+      return { guru, ringkasan, kelasTanpaPenugasan: kelasDiizinkan.filter(k => !kelasTerpetakan.has(k)) };
+    }
+
+    function pesanReminderMonitoring(guru) {
+      const baris = guru.tugas.filter(t => t.belumTerisi)
+        .map(t => `• ${t.mapel} — ${t.kelas}: ${t.belumTerisi} dari ${t.total} nilai belum terisi.`);
+      if (!baris.length) return '';
+      const periode = currentUser?.semester ? ` (${currentUser.semester})` : '';
+      return [
+        `Yth. Bapak/Ibu ${guru.nama},`,
+        `Mohon lengkapi nilai akhir di e-Rapor SMP${periode} untuk:`,
+        baris.join('\n'),
+        'Terima kasih.'
+      ].join('\n\n');
+    }
+
+    // ==================== TAMPILAN MONITORING PENGISIAN NILAI ====================
+    let filterMonitoring = {};
+
+    function teksMonitoring(nilai) {
+      const entitas = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+      return String(nilai).replace(/[&<>"']/g, huruf => entitas[huruf]);
+    }
+
+    function barisMonitoring(tugas) {
+      const { kelas, mapel, total, terisi, belumTerisi, status } = tugas;
+      const { label, warna } = statusMonitoring[status];
+      const persen = status === 'proses' ? Math.min(99.9, Math.max(0.1, 100 * terisi / total))
+        : status === 'selesai' ? 100 : 0;
+      return `
+        <li class="grid gap-3 px-4 py-4 xl:grid-cols-3 xl:items-center">
+          <div class="min-w-0 break-words">
+            <p class="font-semibold text-slate-900">${teksMonitoring(mapel)}</p>
+            <p class="text-sm text-slate-600">Kelas ${teksMonitoring(kelas)}</p>
+          </div>
+          <dl class="grid grid-cols-3 gap-2 text-center text-sm">
+            <div class="rounded-lg bg-slate-50 p-2"><dt class="text-xs text-slate-600">Siswa</dt><dd class="font-bold">${total}</dd></div>
+            <div class="rounded-lg bg-emerald-50 p-2"><dt class="text-xs text-emerald-800">Terisi</dt><dd class="font-bold">${terisi}</dd></div>
+            <div class="rounded-lg bg-rose-50 p-2"><dt class="text-xs text-rose-800">Belum terisi</dt><dd class="font-bold">${belumTerisi}</dd></div>
+          </dl>
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-x-3 text-sm font-semibold" style="color:${warna}">
+              <span>${label}</span>
+              <span>${persen.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%</span>
+            </div>
+            <progress class="block w-full h-2 mt-2" style="accent-color:${warna}" value="${terisi}" max="${total}"
+              aria-label="Progres ${teksMonitoring(mapel)} kelas ${teksMonitoring(kelas)}"></progress>
+          </div>
+        </li>`;
+    }
+
+    function renderMonitoringNilai(container) {
+      if (!bolehMenu('monitoring-nilai') || !kelasWalasDiizinkan().length) {
+        container.innerHTML = '<p class="bg-amber-50 border border-amber-300 rounded-lg p-4">Akses monitoring tidak tersedia. Hubungi admin untuk memeriksa data rombel dan penugasan wali kelas.</p>';
+        return;
+      }
+      const { guru, ringkasan, kelasTanpaPenugasan } = dataMonitoringNilai();
+      const semuaTugas = guru.flatMap(g => g.tugas);
+      const kelas = kelasWalasDiizinkan();
+      const mapel = [...new Set(semuaTugas.map(t => t.mapel))].sort((a, b) => a.localeCompare(b, 'id'));
+      const kontrol = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900';
+      const ringkasanHtml = Object.entries(statusMonitoring).map(([status, { label, warna }]) => `
+        <div class="rounded-lg border border-slate-200 border-l-4 bg-white p-3" style="border-left-color:${warna}">
+          <dt class="text-sm text-slate-700">${label}</dt>
+          <dd class="text-2xl font-bold" style="color:${warna}">${ringkasan[status]}</dd>
+        </div>`).join('');
+      const opsi = (daftar, label) => `<option value="">${label}</option>` + daftar.map(([nilai, teks]) =>
+        `<option value="${teksMonitoring(nilai)}">${teksMonitoring(teks)}</option>`).join('');
+      const fokus = container.contains(document.activeElement) ? document.activeElement : null;
+      const fokusFilter = fokus?.dataset.monitoringFilter !== undefined ? fokus.id : '';
+      const kursor = fokusFilter === 'monitoring-cari' ? [fokus.selectionStart, fokus.selectionEnd] : null;
+      container.innerHTML = `
+        <section class="max-w-6xl mx-auto space-y-4" id="monitoring-nilai">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Ringkasan guru</h2>
+            <p class="text-sm text-slate-600 mt-1">
+              ${currentUser.role === 'admin' ? 'Semua rombel' : 'Rombel: ' + kelas.map(teksMonitoring).join(', ')}
+              · ${teksMonitoring(currentUser.semester || '')}
+            </p>
+          </div>
+          <dl class="grid grid-cols-3 gap-2">${ringkasanHtml}</dl>
+          ${ringkasan.perluVerifikasi ? `
+            <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              ${ringkasan.perluVerifikasi} akun pengajar perlu verifikasi Ampu dan belum masuk hitungan status guru.
+            </p>` : ''}
+          ${kelasTanpaPenugasan.length ? `
+            <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 break-words">
+              Belum ada penugasan mapel terpetakan untuk ${kelasTanpaPenugasan.map(teksMonitoring).join(', ')}.
+            </p>` : ''}
+          <div class="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <label class="min-w-0 text-sm font-medium" for="monitoring-cari">Cari guru
+              <input id="monitoring-cari" data-monitoring-filter="cari" type="search" placeholder="Nama guru" class="${kontrol}">
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-kelas">Kelas
+              <select id="monitoring-kelas" data-monitoring-filter="kelas" class="${kontrol}">${opsi(kelas.map(k => [k, k]), 'Semua kelas')}</select>
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-mapel">Mata pelajaran
+              <select id="monitoring-mapel" data-monitoring-filter="mapel" class="${kontrol}">${opsi(mapel.map(m => [m, m]), 'Semua mata pelajaran')}</select>
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-status">Status pengisian
+              <select id="monitoring-status" data-monitoring-filter="status" class="${kontrol}">${opsi(Object.entries(statusMonitoring).map(([key, item]) => [key, item.label]), 'Semua status')}</select>
+            </label>
+          </div>
+          <p class="text-sm text-slate-600">Status dan reminder mencakup penugasan yang dapat dipetakan dari Ampu dalam cakupan kelas Anda.</p>
+          <p id="monitoring-jumlah" class="text-sm font-medium text-slate-700" aria-live="polite"></p>
+          <p id="monitoring-umpan-balik" class="text-sm font-medium text-blue-800" role="status" hidden></p>
+          <div id="monitoring-hasil" class="space-y-3"></div>
+        </section>`;
+      const hasil = container.querySelector('#monitoring-hasil');
+      const jumlah = container.querySelector('#monitoring-jumlah');
+      const umpanBalik = container.querySelector('#monitoring-umpan-balik');
+      function tampilkanHasil() {
+        const { cari = '', kelas: kelasFilter, mapel: mapelFilter, status } = filterMonitoring;
+        const query = cari.trim().toLocaleLowerCase('id-ID');
+        const cocok = [];
+        for (const pengajar of guru) {
+          if (!pengajar.nama.toLocaleLowerCase('id-ID').includes(query)) continue;
+          const tugas = pengajar.tugas.filter(t => (!kelasFilter || t.kelas === kelasFilter)
+            && (!mapelFilter || t.mapel === mapelFilter) && (!status || t.status === status));
+          if (tugas.length) cocok.push({ pengajar, tugas });
+        }
+        jumlah.textContent = `${cocok.length} guru · ${cocok.reduce((n, g) => n + g.tugas.length, 0)} penugasan`;
+        umpanBalik.hidden = true;
+        hasil.innerHTML = cocok.map(({ pengajar, tugas }, i) => `
+          <article class="overflow-hidden rounded-xl border border-slate-200 bg-white" data-monitoring-guru>
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3">
+              <div class="min-w-0">
+                <h3 class="break-words font-semibold text-slate-900">${teksMonitoring(pengajar.nama)}</h3>
+                ${pengajar.perluVerifikasi ? '<p class="text-sm text-amber-900">Ampu perlu verifikasi</p>' : ''}
+              </div>
+              ${pengajar.status !== 'selesai' ? `
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" class="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800" data-monitoring-aksi="whatsapp" data-guru="${i}">Kirim Reminder WhatsApp</button>
+                  <button type="button" class="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50" data-monitoring-aksi="salin" data-guru="${i}">Salin Pesan Reminder</button>
+                </div>` : ''}
+            </div>
+            <ul class="divide-y divide-slate-200">${tugas.map(barisMonitoring).join('')}</ul>
+          </article>`).join('') || `
+          <p class="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+            ${guru.length ? 'Tidak ada penugasan yang cocok dengan filter.' : 'Belum ada penugasan guru yang bisa dimonitor.'}
+          </p>`;
+        hasil.querySelectorAll('[data-monitoring-aksi]').forEach(tombol => {
+          tombol.addEventListener('click', async () => {
+            const pengajar = cocok[tombol.dataset.guru].pengajar;
+            const cakupan = kelasWalasDiizinkan();
+            if (currentTab !== 'monitoring-nilai' || !bolehMenu('monitoring-nilai')
+              || !pengajar.tugas.every(t => cakupan.includes(t.kelas))) return;
+            const pesan = pesanReminderMonitoring(pengajar);
+            if (!pesan) return;
+            if (tombol.dataset.monitoringAksi === 'whatsapp') {
+              window.open(`https://wa.me/?text=${encodeURIComponent(pesan)}`, '_blank', 'noopener,noreferrer');
+              return;
+            }
+            try {
+              await navigator.clipboard.writeText(pesan);
+              umpanBalik.textContent = `Pesan reminder untuk ${pengajar.nama} berhasil disalin.`;
+              umpanBalik.hidden = false;
+            } catch {
+              prompt('Salin pesan reminder berikut:', pesan);
+            }
+          });
+        });
+      }
+      for (const field of container.querySelectorAll('[data-monitoring-filter]')) {
+        const key = field.dataset.monitoringFilter;
+        field.value = filterMonitoring[key] || '';
+        if (field.tagName === 'SELECT' && field.selectedIndex === -1) field.value = '';
+        filterMonitoring[key] = field.value;
+        field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', () => {
+          filterMonitoring[key] = field.value;
+          tampilkanHasil();
+        });
+      }
+      tampilkanHasil();
+      const fieldFokus = fokusFilter ? document.getElementById(fokusFilter) : null;
+      if (fieldFokus) {
+        fieldFokus.focus({ preventScroll: true });
+        if (kursor) fieldFokus.setSelectionRange(...kursor);
+      }
     }
 
     // ==================== VIEW 1: DASHBOARD ====================
@@ -3325,6 +3612,7 @@
     }
 
     function buildSampulKelas10Html(s) {
+      if (!s || !bolehAksesRombel('cetak-rapor', s.kelas)) return '';
       const logoSrc = db.sekolah.logoSekolah || "";
       return `
         <div class="rapor-sheet bg-white p-10 md:p-14 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black flex flex-col justify-between min-h-[1040px]" style="font-family: 'Times New Roman', serif;">
@@ -3366,6 +3654,7 @@
     }
 
     function buildBiodataKelas10Html(s) {
+      if (!s || !bolehAksesRombel('cetak-rapor', s.kelas)) return '';
       ensureSiswaDefaults(s);
       const b = s.biodata || {};
       const showDigital = db.sekolah.useDigitalSign !== false;
@@ -3439,9 +3728,9 @@
       return { total, jml, rata: jml ? total / jml : 0 };
     }
     function hitungPeringkatKelas(s) {
+      if (!s || !bolehAksesRombel('leger', s.kelas)) return null;
       const me = hitungRingkasNilai(s);
-      const kls = String(s.kelas || '').trim().toUpperCase();
-      const teman = db.siswa.filter(x => String(x.kelas || '').trim().toUpperCase() === kls).map(x => { ensureSiswaDefaults(x); return hitungRingkasNilai(x); }).filter(r => r.total > 0);
+      const teman = db.siswa.filter(x => x.kelas === s.kelas).map(x => { ensureSiswaDefaults(x); return hitungRingkasNilai(x); }).filter(r => r.total > 0);
       const rank = 1 + teman.filter(r => r.total > me.total).length;
       return { ...me, rank, n: teman.length };
     }
@@ -3449,7 +3738,8 @@
     // ==================== LEGER NILAI & PERINGKAT ====================
     let legerUrut = 'peringkat';
     function dataLeger(kelas) {
-      const siswa = db.siswa.filter(x => String(x.kelas || '').trim().toUpperCase() === String(kelas || '').trim().toUpperCase());
+      if (!bolehAksesRombel('leger', kelas)) return { baris: [], mapel: [], n: 0 };
+      const siswa = db.siswa.filter(x => x.kelas === kelas);
       siswa.forEach(x => ensureSiswaDefaults(x));
       const st = getStrukturKurikulumSmp(kelas);
       const semua = [...st.wajib, ...st.pilihan, ...st.muatanLokal, ...st.layanan];
@@ -3466,6 +3756,7 @@
     }
     function fmtAngka(v) { return (Math.round(v * 100) / 100).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
     function legerTabelHtml(kelas, kecil) {
+      if (!bolehAksesRombel('leger', kelas)) return { html: '', n: 0 };
       const { baris, mapel, n } = dataLeger(kelas);
       const urut = [...baris];
       if (legerUrut === 'peringkat') urut.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(a.s.nama).localeCompare(String(b.s.nama)));
@@ -3518,7 +3809,7 @@
         </div>`;
     }
     function unduhLegerExcel() {
-      if (!bolehMenu('leger') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
+      if (!bolehAksesRombel('leger', selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Periksa koneksi internet.'); return; }
       const { baris, mapel, n } = dataLeger(selectedKelas);
       const urut = [...baris].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || String(a.s.nama).localeCompare(String(b.s.nama)));
@@ -3531,7 +3822,7 @@
       XLSX.writeFile(wb, `Leger_${String(selectedKelas).replace(/\s+/g, '_')}.xlsx`);
     }
     function cetakLeger() {
-      if (!bolehMenu('leger') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
+      if (!bolehAksesRombel('leger', selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       const t = legerTabelHtml(selectedKelas);
       const w = window.open('', '_blank');
       if (!w) { alert('Pop-up diblokir. Izinkan pop-up untuk mencetak leger.'); return; }
@@ -3547,6 +3838,7 @@
     }
 
     function buildSingleRaporHtml(s, includeCoverBiodata = true) {
+      if (!s || !bolehAksesRombel('cetak-rapor', s.kelas)) return '';
       ensureSiswaDefaults(s);
 
       const struktur = getStrukturKurikulumSmp(s.kelas);
@@ -3746,7 +4038,7 @@
 
     function updateBiodataSiswaField(nis, field, val) {
       const s = db.siswa.find(x => x.nis === nis);
-      if (!s) return;
+      if (!s || !bolehAksesRombel('cetak-rapor', s.kelas)) return;
       ensureSiswaDefaults(s);
       s.biodata[field] = val;
       saveBiodataLocal();
@@ -3763,8 +4055,10 @@
         alert("Data siswa tidak ditemukan.");
         return;
       }
+      if (!bolehAksesRombel('cetak-rapor', s.kelas)) return;
       ensureSiswaDefaults(s);
       compressImageDataUrl(file, 240, 320, (dataUrl) => {
+        if (!bolehAksesRombel('cetak-rapor', s.kelas)) return;
         s.biodata.foto = dataUrl;
         saveBiodataLocal();
         if (input) input.value = "";
@@ -3781,7 +4075,7 @@
 
     function hapusFotoSiswa(nis) {
       const s = db.siswa.find(x => x.nis === nis);
-      if (!s) return;
+      if (!s || !bolehAksesRombel('cetak-rapor', s.kelas)) return;
       ensureSiswaDefaults(s);
       s.biodata.foto = "";
       saveBiodataLocal();
@@ -4151,6 +4445,7 @@
     }
 
     function updateWalasKelasMeta(kelas, field, val) {
+      if (!bolehAksesRombel('cetak-rapor', kelas)) return;
       const k = String(kelas || "").trim();
       if (!db.sekolah.walasNamaPerKelas) db.sekolah.walasNamaPerKelas = {};
       if (!db.sekolah.walasNipPerKelas) db.sekolah.walasNipPerKelas = {};
@@ -4176,16 +4471,20 @@
     }
 
     function handleUploadTtd(event, target) {
+      const kelas = selectedKelas;
+      const sesi = currentUser;
+      if (!bolehAksesRombel('cetak-rapor', kelas)) return;
       const input = event && event.target;
       const file = input && input.files && input.files[0];
       if (!file) return;
       compressImageDataUrl(file, 360, 160, (dataUrl) => {
+        if (currentUser !== sesi || !bolehAksesRombel('cetak-rapor', kelas)) return;
         if (target === 'kepsek') {
           db.sekolah.ttdKepsek = dataUrl;
         } else if (target === 'stempel') {
           db.sekolah.stempelSekolah = dataUrl;
         } else if (target === 'walas') {
-          const k = String(selectedKelas || "").trim();
+          const k = String(kelas).trim();
           if (!db.sekolah.ttdWalasPerKelas) db.sekolah.ttdWalasPerKelas = {};
           db.sekolah.ttdWalasPerKelas[k] = dataUrl;
           db.sekolah.ttdWalas = dataUrl;
@@ -4216,6 +4515,7 @@
     }
 
     function hapusTtdWalas(kelas) {
+      if (!bolehAksesRombel('cetak-rapor', kelas)) return;
       const k = String(kelas || "").trim();
       if (db.sekolah.ttdWalasPerKelas) delete db.sekolah.ttdWalasPerKelas[k];
       db.sekolah.ttdWalas = "";
@@ -4311,6 +4611,7 @@
     }
 
     function saveSignPad(canvasId, target) {
+      if (!bolehAksesRombel('cetak-rapor', selectedKelas)) return;
       const canvas = document.getElementById(canvasId);
       if (!canvas) return;
       const dataUrl = canvas.toDataURL('image/png');
@@ -4330,10 +4631,11 @@
 
     function updatePreviewRapor(nis) {
       const s = db.siswa.find(x => x.nis === nis && x.kelas === selectedKelas);
-      if (!s || !bolehMenu('cetak-rapor') || !bolehKelasWalas(s.kelas)) return;
+      const area = document.getElementById('print-area');
+      if (!s || !area || !bolehAksesRombel('cetak-rapor', s.kelas)) return;
       const banner = document.getElementById('print-status-banner');
       if (banner) banner.classList.add('hidden');
-      document.getElementById('print-area').innerHTML = buildSingleRaporHtml(s, true);
+      area.innerHTML = buildSingleRaporHtml(s, true);
     }
 
     function kembaliKePreviewSatuan() {
@@ -4342,7 +4644,7 @@
     }
 
     function cetakRaporSatuan() {
-      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
+      if (!bolehAksesRombel('cetak-rapor', selectedKelas)) { alert('Akses kelas ditolak.'); return; }
       const sel = document.getElementById('select-siswa-rapor');
       if (!sel || !db.siswa.some(s => s.nis === sel.value && s.kelas === selectedKelas)) return;
       updatePreviewRapor(sel.value);
@@ -4350,13 +4652,14 @@
     }
 
     function cetakRaporSekelas() {
-      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
+      if (!bolehAksesRombel('cetak-rapor', selectedKelas)) { alert('Akses kelas ditolak.'); return; }
+      const printArea = document.getElementById('print-area');
+      if (!printArea || currentTab !== 'cetak-rapor') return;
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) {
         alert("Tidak ada data siswa pada kelas yang dipilih.");
         return;
       }
-      const printArea = document.getElementById('print-area');
       printArea.innerHTML = siswaList.map((s, idx) => `
         <div class="no-print max-w-4xl mx-auto mb-1 text-[11px] font-semibold text-slate-500 flex justify-between">
           <span>Paket Rapor #${idx + 1} dari ${siswaList.length} — ${s.nama} (${nisTampil(s.nis)})${isKelasAwal(s.kelas) ? ' [Sampul + Biodata + Nilai]' : ''}</span>
@@ -4372,8 +4675,11 @@
         banner.classList.remove('hidden');
       }
 
+      const kelasCetak = selectedKelas;
+      const sesiCetak = currentUser;
       setTimeout(() => {
-        window.print();
+        if (currentUser === sesiCetak && selectedKelas === kelasCetak && currentTab === 'cetak-rapor'
+          && printArea.isConnected && bolehAksesRombel('cetak-rapor', kelasCetak)) window.print();
       }, 150);
     }
 
@@ -5027,13 +5333,20 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
     }
 
     async function saveGasUrl() {
+      if (!bolehMenu('data-master')) return;
       const input = document.getElementById('gas-url-input');
       // Kolom kosong = pakai link bawaan sekolah
       const url = (input.value || '').trim() || GAS_URL_BAWAAN;
       input.value = url;
+      const berubah = url !== GAS_WEB_APP_URL;
       GAS_WEB_APP_URL = url;
       gasValid = null;
       localStorage.setItem('erapor_smp_gas_url', url);
+      if (berubah || !adaLoginGas()) {
+        logout();
+        alert("Link tersimpan. Masuk kembali untuk menyinkronkan data dari server.");
+        return;
+      }
       for (let i = 0; i < 40 && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
       const ok = await syncFromGoogleSheets();
       alert(ok
@@ -5201,7 +5514,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       }
     }
 
-    if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }
+    setSyncBadge('local', GAS_WEB_APP_URL ? 'Menunggu login server' : 'Mode Lokal');
     lucide.createIcons();
   </script>
 </body>
