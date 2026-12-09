@@ -68,6 +68,19 @@
         page-break-after: auto;
         break-after: auto;
       }
+      .rapor-cover { min-height: 260mm !important; }
+      .rapor-nilai tr, .rapor-penutup, .rapor-biodata-pengesahan {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .rapor-nilai .rapor-kelompok {
+        page-break-after: avoid;
+        break-after: avoid;
+      }
+      .rapor-bk .rapor-nilai tr {
+        page-break-inside: auto;
+        break-inside: auto;
+      }
       @page { size: A4 portrait; margin: 1.5cm; }
     }
   </style>
@@ -706,7 +719,7 @@
     // Mapel "Muatan Lokal" diganti "Bahasa Mandarin": nama lama dialihkan otomatis agar nilai/TP lama tidak hilang.
     const ALIAS_MAPEL = { "Muatan Lokal": "Bahasa Mandarin" };
     const am = m => { const k = String(m == null ? "" : m).trim(); return ALIAS_MAPEL[k] || m; };
-    // Bimbingan dan Konseling: layanan tersendiri, dicetak pada kelompok pilihan/Bahasa Mandarin.
+    // Bimbingan dan Konseling dicetak sebagai layanan pada halaman lanjutan rapor.
     const MAPEL_BK = ["Bimbingan dan Konseling"];
 
     function detectTingkatKelas(kelas = "") {
@@ -3327,7 +3340,7 @@
     function buildSampulKelas10Html(s) {
       const logoSrc = db.sekolah.logoSekolah || "";
       return `
-        <div class="rapor-sheet bg-white p-10 md:p-14 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black flex flex-col justify-between min-h-[1040px]" style="font-family: 'Times New Roman', serif;">
+        <div class="rapor-sheet rapor-cover bg-white p-10 md:p-14 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black flex flex-col justify-between min-h-[1040px]" style="font-family: 'Times New Roman', serif;">
           <div class="text-center pt-4">
             <h1 class="text-xl font-bold uppercase tracking-wider leading-snug">LAPORAN HASIL BELAJAR</h1>
             <h2 class="text-lg font-bold uppercase tracking-wide mt-1">SEKOLAH MENENGAH PERTAMA (SMP)</h2>
@@ -3415,15 +3428,19 @@
             <tr><td class="py-0.5">17.</td><td class="py-0.5">Pekerjaan Wali Peserta Didik</td><td>:</td><td>${b.pekerjaanWali || '-'}</td></tr>
           </table>
 
-          <div class="mt-10 flex items-end justify-end text-xs" style="padding-right:36px;">
-            <div>
+          <div class="rapor-biodata-pengesahan mt-10 flex items-start justify-end text-xs sm:pr-9">
+            <div class="shrink-0">
               ${fotoHtml}
             </div>
-            <div class="text-left" style="min-width:210px;margin-left:6px;">
-              <p style="padding-left:22px;">Pemangkat, ${db.sekolah.tanggalRapor}</p>
-              <p style="padding-left:22px;">Kepala Sekolah,</p>
-              <div class="h-16 relative my-1" style="display:flex;align-items:center;">${imgStempel}${imgKepsek}</div>
-              <p class="font-bold underline" style="padding-left:22px;">${db.sekolah.kepsek}</p>
+            <div class="ml-1.5 flex min-h-[151px] flex-col justify-between text-left sm:min-w-[210px]">
+              <div class="pl-[22px]">
+                <p>Pemangkat, ${db.sekolah.tanggalRapor}</p>
+                <p>Kepala Sekolah,</p>
+              </div>
+              <div>
+                <div class="h-16 relative my-1 flex items-center">${imgStempel}${imgKepsek}</div>
+                <p class="pl-[22px] font-bold underline">${db.sekolah.kepsek}</p>
+              </div>
             </div>
           </div>
         </div>
@@ -3579,7 +3596,8 @@
       };
       const mapelTerisi = {
         wajib: struktur.wajib.filter(m => isNilaiMapelTerisi(s.nilaiMapel[m])),
-        pilihan: [...struktur.pilihan, ...struktur.muatanLokal, ...struktur.layanan].filter(m => isNilaiMapelTerisi(s.nilaiMapel[m]))
+        pilihan: [...struktur.pilihan, ...struktur.muatanLokal].filter(m => isNilaiMapelTerisi(s.nilaiMapel[m])),
+        layanan: struktur.layanan.filter(m => isNilaiMapelTerisi(s.nilaiMapel[m]))
       };
       const renderRows = (list, startNo) => list.map((mapel, i) => {
         const data = s.nilaiMapel[mapel];
@@ -3592,6 +3610,22 @@
           </tr>
         `;
       }).join('');
+      const renderTabelNilai = rows => `
+          <table class="rapor-nilai w-full border-collapse border border-black text-xs mb-5">
+            <thead>
+              <tr class="bg-gray-100">
+                <th class="border border-black px-2 py-1.5 w-10">No</th>
+                <th class="border border-black px-2 py-1.5 w-64">Mata Pelajaran</th>
+                <th class="border border-black px-2 py-1.5 w-20">Nilai Akhir</th>
+                <th class="border border-black px-2 py-1.5">Capaian Kompetensi</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      const judulKelompok = judul => `<tr class="rapor-kelompok"><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">${judul}</td></tr>`;
+      const wajib = mapelTerisi.wajib.length ? judulKelompok('Kelompok Mata Pelajaran Wajib') + renderRows(mapelTerisi.wajib, 1) : '';
+      const pilihan = mapelTerisi.pilihan.length ? judulKelompok('Mata Pelajaran Pilihan &amp; Bahasa Mandarin') + renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1) : '';
+      const nilaiAkademik = wajib + pilihan || '<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran akademik belum diisi.</td></tr>';
 
       const halamanNilaiHtml = `
         <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
@@ -3620,22 +3654,18 @@
           </table>
 
           <p class="font-bold text-xs mb-1.5">A. NILAI AKADEMIK</p>
-          <table class="w-full border-collapse border border-black text-xs mb-5">
-            <thead>
-              <tr class="bg-gray-100">
-                <th class="border border-black px-2 py-1.5 w-10">No</th>
-                <th class="border border-black px-2 py-1.5 w-64">Mata Pelajaran</th>
-                <th class="border border-black px-2 py-1.5 w-20">Nilai Akhir</th>
-                <th class="border border-black px-2 py-1.5">Capaian Kompetensi</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${mapelTerisi.wajib.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Kelompok Mata Pelajaran Wajib</td></tr>${renderRows(mapelTerisi.wajib, 1)}` : ""}
-              ${mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan, Bahasa Mandarin &amp; BK</td></tr>${renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1)}` : ""}
-              ${!mapelTerisi.wajib.length && !mapelTerisi.pilihan.length ? `<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran belum diisi.</td></tr>` : ""}
-            </tbody>
-          </table>
-
+          ${renderTabelNilai(nilaiAkademik)}
+        </div>
+        <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+          <div class="border-b-2 border-black pb-2 mb-4">
+            <h2 class="text-sm font-bold uppercase">Lanjutan Rapor</h2>
+            <p class="text-xs">${s.nama} · Kelas ${s.kelas}</p>
+          </div>
+          ${mapelTerisi.layanan.length ? `
+            <div class="rapor-bk">
+              ${renderTabelNilai(judulKelompok('Layanan Bimbingan dan Konseling') + renderRows(mapelTerisi.layanan, mapelTerisi.wajib.length + mapelTerisi.pilihan.length + 1))}
+            </div>` : ''}
+          <div class="rapor-penutup">
           <div class="grid grid-cols-2 gap-4 mb-5 text-xs">
             <div>
               <p class="font-bold mb-1.5">B. EKSTRAKURIKULER</p>
@@ -3714,6 +3744,7 @@
               </div>
             `;
           })()}
+          </div>
         </div>
       `;
 
