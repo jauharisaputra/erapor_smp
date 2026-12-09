@@ -54,7 +54,7 @@ test('Admin melihat semua kelas, guru dihitung sekali, dan nol berarti belum ter
   const { context, db } = fixture('admin');
   const before = JSON.stringify(db);
   const { guru, ringkasan, kelasTanpaPenugasan } = snapshot(context);
-  assert.deepEqual(ringkasan, { belum: 1, proses: 1, selesai: 1 });
+  assert.deepEqual(ringkasan, { belum: 1, proses: 1, selesai: 1, perluVerifikasi: 1 });
   assert.deepEqual(kelasTanpaPenugasan, ['VIII A']);
   assert.deepEqual(guru[1].tugas, [
     { kelas: 'VII A', mapel: 'Matematika', total: 2, terisi: 1, belumTerisi: 1, status: 'proses' },
@@ -67,7 +67,7 @@ test('Admin melihat semua kelas, guru dihitung sekali, dan nol berarti belum ter
 test('Wali kelas hanya menghitung dan mengingatkan penugasan rombel tanggung jawabnya', () => {
   const { context } = fixture('walas');
   const { guru, ringkasan } = snapshot(context);
-  assert.deepEqual(ringkasan, { belum: 1, proses: 1, selesai: 0 });
+  assert.deepEqual(ringkasan, { belum: 1, proses: 1, selesai: 0, perluVerifikasi: 0 });
   assert.equal(guru.length, 2);
   assert.ok(guru.every(g => g.tugas.every(t => t.kelas === 'VII A')));
   const pesan = vm.runInContext('pesanReminderMonitoring(dataMonitoringNilai().guru[1])', context);
@@ -79,7 +79,7 @@ test('Guru, pengguna keluar, dan wali tanpa rombel tidak mendapat data monitorin
   for (const [role, username] of [['guru'], [null], ['walas', 'tidak-ada']]) {
     const { context } = fixture(role, username);
     assert.deepEqual(snapshot(context), {
-      guru: [], ringkasan: { belum: 0, proses: 0, selesai: 0 }, kelasTanpaPenugasan: []
+      guru: [], ringkasan: { belum: 0, proses: 0, selesai: 0, perluVerifikasi: 0 }, kelasTanpaPenugasan: []
     });
   }
 });
@@ -94,4 +94,40 @@ test('Cakupan semua kelas harus disebut eksplisit dan reminder hanya untuk nilai
   const pesan = vm.runInContext('pesanReminderMonitoring(dataMonitoringNilai().guru[0])', context);
   assert.match(pesan, /VIII A: 1 dari 1/);
   assert.doesNotMatch(pesan, /VII B/);
+});
+
+test('Guru dengan penugasan parsial dan nilai lengkap pada satu mapel perlu verifikasi', () => {
+  const { context, db } = fixture('admin');
+  db.users = [{ nama: 'Guru Simulasi', role: 'guru', ampu: 'Matematika: VII B; Bahasa Inggris' }];
+  const { guru, ringkasan } = snapshot(context);
+  assert.deepEqual(ringkasan, { belum: 0, proses: 0, selesai: 0, perluVerifikasi: 1 });
+  assert.equal(guru[0].perluVerifikasi, true);
+  assert.deepEqual(guru[0].tugas.map(t => [t.kelas, t.mapel, t.status]), [['VII B', 'Matematika', 'selesai']]);
+  assert.equal(vm.runInContext('pesanReminderMonitoring(dataMonitoringNilai().guru[0])', context), '');
+});
+
+test('Kelas tidak dikenal, daftar campuran, dan kode rombel ganda tidak ditebak', () => {
+  const { context, db } = fixture('admin');
+  db.siswa.push({ kelas: '7-A', nilaiMapel: {} });
+  db.users = [
+    { nama: 'Kode Ganda', role: 'guru', ampu: 'Matematika: VII A' },
+    { nama: 'Daftar Campuran', role: 'guru', ampu: 'Matematika: VII B, C' },
+    { nama: 'Tingkat Saja', role: 'guru', ampu: 'Matematika: VIII' }
+  ];
+  const { guru, ringkasan } = snapshot(context);
+  assert.deepEqual(guru, []);
+  assert.equal(ringkasan.perluVerifikasi, 3);
+});
+
+test('Ampu wali harus menyatakan satu rombel utuh dan cocok dengan data', () => {
+  const { context, db } = fixture('walas');
+  const akun = db.users.find(u => u.role === 'walas');
+  const kelas = () => JSON.parse(vm.runInContext('JSON.stringify(kelasWalasDiizinkan())', context));
+  akun.ampu = 'Wali Kelas 7-A | Matematika: VII B';
+  assert.deepEqual(kelas(), ['VII A']);
+  akun.ampu = 'Bukan Wali Kelas VII B; Wali Kelas VII A atau VII B';
+  assert.deepEqual(kelas(), []);
+  akun.ampu = 'Wali Kelas VII A';
+  db.siswa.push({ kelas: '7-A' });
+  assert.deepEqual(kelas(), []);
 });

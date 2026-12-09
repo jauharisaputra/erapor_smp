@@ -14,6 +14,7 @@ USERS = [
     ("guru-uji", "Guru Simulasi <A>", "guru", "Matematika: VII A, VII B; Bahasa Inggris: VII A"),
     ("guru-selesai", "Guru Simulasi B", "guru", "Informatika: VII B"),
     ("walas-tanpa-kelas", "Wali Tanpa Rombel", "walas", "Wali Kelas IX Z"),
+    ("guru-parsial", "Guru Simulasi Parsial", "guru", "Informatika: VII B; Matematika"),
 ]
 USERS = [dict(username=u, nama=n, role=r, ampu=a, password="sandi-simulasi") for u, n, r, a in USERS]
 SISWA = [
@@ -71,7 +72,11 @@ def sesi(browser, html, tailwind, width, height):
     context.route("**/*", rute)
     context.add_init_script(f"""
         localStorage.setItem('erapor_smp_gas_url', '{API_URL}');
-        window.simulasi = {{ pesan: [], whatsapp: [], peringatan: [], cetak: [], salinManual: [] }};
+        window.simulasi = {{ pesan: [], whatsapp: [], peringatan: [], cetak: [], salinManual: [], excel: [] }};
+        window.XLSX = {{utils: {{
+          aoa_to_sheet: rows => ({{rows}}), book_new: () => ({{}}),
+          book_append_sheet: (book, sheet) => book.sheet = sheet
+        }}, writeFile: (book, nama) => simulasi.excel.push(nama)}};
         Object.defineProperty(navigator, 'clipboard', {{value: {{
           async writeText(teks) {{
             if (window.simulasi.gagalSalin) throw new Error('Clipboard simulasi diblokir');
@@ -84,7 +89,7 @@ def sesi(browser, html, tailwind, width, height):
         window.open = (url) => {{
           if (url.startsWith('https://wa.me/')) window.simulasi.whatsapp.push(url);
           else if (url === '') return {{document: {{
-            write: html => window.simulasi.cetak.push(html.includes('LEGER NILAI KELAS VII A') ? 'leger' : 'lainnya'),
+            write: html => window.simulasi.cetak.push(html.match(/LEGER NILAI KELAS ([^<]+)/)?.[1] || 'lainnya'),
             close() {{}}
           }}}};
           else throw new Error('Popup di luar simulasi');
@@ -100,12 +105,16 @@ def sesi(browser, html, tailwind, width, height):
 def admin(page):
     masuk(page, "admin-uji", "admin")
     page.locator("#nav-monitoring-nilai").click()
-    expect(page.locator("#monitoring-jumlah")).to_have_text("3 guru · 5 penugasan")
+    expect(page.locator("#monitoring-jumlah")).to_have_text("4 guru · 6 penugasan")
     expect(page.locator("#monitoring-nilai")).to_contain_text("Belum ada penugasan mapel terpetakan untuk VIII A")
     expect(page.locator("#monitoring-nilai > dl dd")).to_have_text(["1", "1", "1"])
     expect(page.locator("#monitoring-hasil h3")).to_contain_text(
-        ["Wali Simulasi", "Guru Simulasi <A>", "Guru Simulasi B"]
+        ["Wali Simulasi", "Guru Simulasi <A>", "Guru Simulasi B", "Guru Simulasi Parsial"]
     )
+    expect(page.locator("#monitoring-nilai")).to_contain_text("2 akun pengajar perlu verifikasi Ampu")
+    parsial = page.locator("[data-monitoring-guru]").filter(has_text="Guru Simulasi Parsial")
+    expect(parsial).to_contain_text("Ampu perlu verifikasi")
+    expect(parsial.get_by_role("button")).to_have_count(0)
     progress = page.get_by_role("progressbar", name="Progres Matematika kelas VII A")
     expect(progress).to_have_attribute("value", "1")
     expect(progress).to_have_attribute("max", "2")
@@ -134,6 +143,18 @@ def admin(page):
     page.get_by_role("button", name="Salin Pesan Reminder").click()
     page.wait_for_function("simulasi.salinManual.length === 1")
     assert page.evaluate("simulasi.salinManual[0]") == pesan
+    page.locator("#nav-leger").click()
+    expect(page.locator("select[onchange^='selectedKelas'] option")).to_have_text(["VII A", "VII B", "VIII A"])
+    page.locator("select[onchange^='selectedKelas']").select_option("VII B")
+    assert page.evaluate("dataLeger('VII B').baris.map(b => b.rank)") == [1]
+    page.evaluate("unduhLegerExcel(); cetakLeger()")
+    assert page.evaluate("simulasi.cetak") == ["VII B"]
+    assert page.evaluate("simulasi.excel") == ["Leger_VII_B.xlsx"]
+    page.locator("#nav-cetak-rapor").click()
+    expect(page.locator("select[onchange^='selectedKelas'] option")).to_have_text(["VII A", "VII B", "VIII A"])
+    expect(page.locator("#print-area")).to_contain_text("Siswa Simulasi Tiga")
+    page.evaluate("cetakRaporSekelas()")
+    page.wait_for_function("simulasi.cetak.includes('rapor')")
 
 
 def walas(page):
@@ -156,25 +177,61 @@ def walas(page):
     expect(page.locator("#main-content")).not_to_contain_text("Siswa Simulasi Tiga")
     expect(page.locator("#main-content")).to_contain_text("Peringkat")
     assert page.evaluate("dataLeger('VII A').baris.map(b => b.rank)") == [1, None]
-    page.evaluate("selectedKelas = 'VII B'; cetakLeger(); cetakRaporSekelas()")
-    assert page.evaluate("simulasi.peringatan.slice(-2)") == ["Akses kelas ditolak."] * 2
-    page.evaluate("navigate('leger'); cetakLeger()")
-    assert page.evaluate("simulasi.cetak") == ["leger"]
+    periksa_pembatasan(page, "VII B", "SIM-3")
+    periksa_aksi_cetak(page, "VII B")
+    page.evaluate("navigate('leger'); cetakLeger(); unduhLegerExcel()")
+    assert page.evaluate("simulasi.cetak") == ["VII A"]
+    assert page.evaluate("simulasi.excel") == ["Leger_VII_A.xlsx"]
     page.locator("#nav-cetak-rapor").click()
+    expect(page.locator("select[onchange^='selectedKelas'] option")).to_have_text(["VII A"])
     expect(page.locator("#print-area")).to_contain_text("Siswa Simulasi Satu")
+    page.evaluate("updatePreviewRapor('SIM-3')")
+    expect(page.locator("#print-area")).not_to_contain_text("Siswa Simulasi Tiga")
     page.evaluate("cetakRaporSatuan()")
-    assert page.evaluate("simulasi.cetak") == ["leger", "rapor"]
+    assert page.evaluate("simulasi.cetak") == ["VII A", "rapor"]
+    page.evaluate("cetakRaporSekelas(); logout()")
+    expect(page.locator("#print-area")).to_have_count(0)
+    page.wait_for_timeout(180)
+    assert page.evaluate("simulasi.cetak") == ["VII A", "rapor"]
+    masuk(page, "walas-uji", "walas")
     isi_nilai(page, "VII B", "Bahasa Indonesia")
 
 
 def guru(page):
     # Peran dari akun mock harus menang meskipun pengguna memilih admin.
     masuk(page, "guru-uji", "admin")
-    expect(page.locator("#nav-monitoring-nilai")).to_have_count(0)
-    page.evaluate("navigate('monitoring-nilai')")
-    assert page.evaluate("simulasi.peringatan") == ["Akses menu ditolak."]
+    for menu in ("monitoring-nilai", "leger", "cetak-rapor"):
+        expect(page.locator(f"#nav-{menu}")).to_have_count(0)
+        page.evaluate("menu => navigate(menu)", menu)
+    assert page.evaluate("simulasi.peringatan") == ["Akses menu ditolak."] * 3
     expect(page.locator("#page-title")).to_have_text("Dashboard e-Rapor SMP")
+    periksa_pembatasan(page, "VII A", "SIM-1")
+    periksa_aksi_cetak(page, "VII A")
     isi_nilai(page, "VII A", "Matematika")
+
+
+def periksa_pembatasan(page, kelas, nis):
+    hasil = page.evaluate("""([kelas, nis]) => {
+      const siswa = db.siswa.find(s => s.nis === nis);
+      return [
+        dataLeger(kelas).baris.length, legerTabelHtml(kelas).html,
+        hitungPeringkatKelas(siswa), buildSingleRaporHtml(siswa),
+        buildSampulKelas10Html(siswa), buildBiodataKelas10Html(siswa)
+      ];
+    }""", [kelas, nis])
+    assert hasil == [0, "", None, "", "", ""]
+
+
+def periksa_aksi_cetak(page, kelas):
+    page.evaluate("""kelas => {
+      selectedKelas = kelas;
+      cetakLeger();
+      unduhLegerExcel();
+      cetakRaporSatuan();
+      cetakRaporSekelas();
+    }""", kelas)
+    assert page.evaluate("simulasi.peringatan.slice(-4)") == ["Akses kelas ditolak."] * 4
+    assert page.evaluate("simulasi.cetak.length + simulasi.excel.length") == 0
 
 
 def isi_nilai(page, kelas, mapel):

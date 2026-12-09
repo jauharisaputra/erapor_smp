@@ -9,3 +9,9 @@
 - Tambah draf reminder WhatsApp dan aksi salin dengan ringkasan kekurangan sesuai cakupan kelas.
 - Tambah tes model dengan data simulasi dan tes browser dengan API mock untuk monitoring serta regresi entri nilai, leger, peringkat, dan cetak rapor.
 - Tambah instruksi pengembangan dan dokumentasi progres.
+
+### Audit lanjutan
+
+- Pisahkan penugasan Ampu yang ambigu dari ringkasan progres guru dan tampilkan penanda verifikasi pada baris yang dapat dipetakan.
+- Validasi kecocokan rombel wali secara eksplisit, dan periksa peran serta rombel pada fungsi leger, peringkat, penyusunan rapor, unduh, dan cetak.
+- Tambah regresi data simulasi untuk Ampu parsial, pemanggilan fungsi laporan, cakupan seluruh kelas admin, serta cetak yang tertunda saat logout.
