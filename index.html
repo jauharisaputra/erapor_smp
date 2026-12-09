@@ -1605,6 +1605,99 @@
       return db.siswa.filter(s => s.kelas === selectedKelas);
     }
 
+    // ==================== DATA MONITORING PENGISIAN NILAI ====================
+    const statusMonitoring = {
+      belum: { label: 'Belum mulai', warna: '#b91c1c' },
+      proses: { label: 'Sedang mengisi', warna: '#1d4ed8' },
+      selesai: { label: 'Sudah selesai', warna: '#047857' }
+    };
+
+    function kodeKelasMonitoring(kelas) {
+      return normalKelas(kelas).replace(/[._-]/g, '').replace(/^[789]/, n => ({7:'VII',8:'VIII',9:'IX'}[n]));
+    }
+
+    function bacaPenugasanMonitoring(ampu, kelasDiizinkan) {
+      const tugas = [];
+      const tercatat = new Set();
+      for (const bagian of String(ampu || '').split(/[;|\n]/)) {
+        const teks = bagian.trim().replace(/\s+/g, ' ');
+        const bagianAmpu = teks.replace(/^guru(?:\s+mata\s+pelajaran)?\s+/i, '');
+        const kunciAmpu = bagianAmpu.toLowerCase();
+        const mapel = [...SEMUA_MAPEL, ...Object.keys(ALIAS_MAPEL)].find(m => {
+          const nama = m.toLowerCase();
+          return kunciAmpu.startsWith(nama + ' ') || kunciAmpu.startsWith(nama + ':');
+        });
+        if (!mapel) continue;
+        const daftarKode = bagianAmpu.slice(mapel.length).replace(/^\s*:?\s*(?:kelas\s+)?/i, '');
+        const semuaKelas = /^(?:semua|seluruh) kelas$/i.test(daftarKode);
+        const kode = new Set(daftarKode.split(/[,/&]|\bdan\b/i)
+          .map(k => kodeKelasMonitoring(k.replace(/^\s*kelas\s+/i, ''))));
+        const mapelAktif = am(mapel);
+        for (const kelas of kelasDiizinkan) {
+          if (!semuaKelas && !kode.has(kodeKelasMonitoring(kelas))) continue;
+          if (!getMapelForContext(kelas).includes(mapelAktif)) continue;
+          const key = JSON.stringify([kelas, mapelAktif]);
+          if (tercatat.has(key)) continue;
+          tercatat.add(key);
+          tugas.push({ kelas, mapel: mapelAktif });
+        }
+      }
+      return tugas;
+    }
+
+    function statusPengisian(terisi, total) {
+      if (!terisi) return 'belum';
+      return terisi === total ? 'selesai' : 'proses';
+    }
+
+    function dataMonitoringNilai() {
+      const kelasDiizinkan = kelasWalasDiizinkan();
+      const ringkasan = { belum: 0, proses: 0, selesai: 0 };
+      const kelasTerpetakan = new Set();
+      const guru = [];
+      const statusUrut = Object.keys(statusMonitoring);
+      if (!kelasDiizinkan.length) return { guru, ringkasan, kelasTanpaPenugasan: [] };
+      const siswaPerKelas = new Map(kelasDiizinkan.map(kelas => [kelas, []]));
+      for (const siswa of db.siswa) siswaPerKelas.get(siswa.kelas)?.push(siswa);
+
+      for (const akun of db.users) {
+        if (!['guru', 'walas', 'admin'].includes(akun.role)) continue;
+        const tugas = bacaPenugasanMonitoring(akun.ampu, kelasDiizinkan).map(({ kelas, mapel }) => {
+          kelasTerpetakan.add(kelas);
+          const siswa = siswaPerKelas.get(kelas);
+          const terisi = siswa.filter(s => {
+            const nilai = Number(s.nilaiMapel?.[mapel]?.nilai ?? s.nilaiMapel?.[mapel]?.nilai_akhir);
+            return Number.isFinite(nilai) && nilai > 0;
+          }).length;
+          const total = siswa.length;
+          return { kelas, mapel, total, terisi, belumTerisi: total - terisi, status: statusPengisian(terisi, total) };
+        });
+        if (!tugas.length) continue;
+        const { terisi, total } = tugas.reduce((jumlah, baris) => ({
+          terisi: jumlah.terisi + baris.terisi, total: jumlah.total + baris.total
+        }), { terisi: 0, total: 0 });
+        const status = statusPengisian(terisi, total);
+        ringkasan[status]++;
+        guru.push({ nama: String(akun.nama || 'Guru tanpa nama'), status, tugas });
+      }
+      guru.sort((a, b) => statusUrut.indexOf(a.status) - statusUrut.indexOf(b.status)
+        || a.nama.localeCompare(b.nama, 'id'));
+      return { guru, ringkasan, kelasTanpaPenugasan: kelasDiizinkan.filter(k => !kelasTerpetakan.has(k)) };
+    }
+
+    function pesanReminderMonitoring(guru) {
+      const baris = guru.tugas.filter(t => t.belumTerisi)
+        .map(t => `• ${t.mapel} — ${t.kelas}: ${t.belumTerisi} dari ${t.total} nilai belum terisi.`);
+      if (!baris.length) return '';
+      const periode = currentUser?.semester ? ` (${currentUser.semester})` : '';
+      return [
+        `Yth. Bapak/Ibu ${guru.nama},`,
+        `Mohon lengkapi nilai akhir di e-Rapor SMP${periode} untuk:`,
+        baris.join('\n'),
+        'Terima kasih.'
+      ].join('\n\n');
+    }
+
     // ==================== VIEW 1: DASHBOARD ====================
     function renderDashboard(container) {
       const daftarKelas = getDaftarKelas();
