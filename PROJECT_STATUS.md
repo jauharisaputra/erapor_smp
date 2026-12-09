@@ -2,7 +2,7 @@
 
 ## 9 Desember 2026
 
-Branch `development/monitoring-pengisian-nilai` dibuat dari main `2a296b0`. Logika agregasi dan reminder ditambahkan terlebih dahulu di `466986d`, lalu dihubungkan ke menu **Monitoring Pengisian Nilai** untuk admin dan wali kelas.
+Branch `development/monitoring-pengisian-nilai` dibuat dari main `2a296b0`. Logika agregasi dan reminder ditambahkan terlebih dahulu di `466986d`, lalu dihubungkan ke menu **Monitoring Pengisian Nilai** untuk admin dan wali kelas di `c4161d1`. Perubahan menunggu peninjauan di [PR #1](https://github.com/jauharisaputra/erapor_smp/pull/1).
 
 - Admin melihat seluruh rombel. Wali kelas melihat rombel dari cakupan yang sama dengan leger. Guru biasa tidak dapat membuka monitoring. Hak entri nilai akademik tetap memakai alur yang sudah ada.
 - Progres dihitung per guru, mapel, dan rombel dari nilai akhir positif pada data yang sedang dimuat. Nol digunakan aplikasi sebagai nilai kosong. Ringkasan menghitung setiap akun guru satu kali untuk seluruh penugasannya di cakupan pengguna. Filter status berlaku pada baris penugasan.
