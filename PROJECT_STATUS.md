@@ -1,5 +1,13 @@
 # Status proyek
 
+## Status saat ini — PAUSED
+
+Audit keamanan Google Apps Script dijeda atas permintaan pengguna. Progres implementasi telah tersimpan di branch `development/monitoring-pengisian-nilai` hingga commit `1b54d74`, termasuk 15 tes Node dan 6 skenario Chromium yang lulus dengan data simulasi. [PR #1](https://github.com/jauharisaputra/erapor_smp/pull/1) tetap terbuka dan tidak boleh di-merge selama audit dijeda.
+
+**Kendala terakhir.** Halaman masuk Google dapat dibuka di Chromium Cloud, tetapi sesi itu belum terautentikasi dan panel Desktop Cloud tidak tersedia bagi pengguna. Pengguna mempunyai akses editor Apps Script lewat Chrome lokal. Kode sumber produksi, manifest, dan konfigurasi deployment berakhiran `I1eGQkYw` belum diperoleh atau diverifikasi.
+
+**Saat dilanjutkan.** Setelah pengguna meminta audit dilanjutkan, gunakan satu lampiran dari editor lokal berisi salinan sumber dan `appsscript.json` yang sudah disanitasi, beserta versi deployment, **Execute as**, dan **Who has access**. Jangan ulangi login Cloud atau meminta penambahan domain. Cocokkan deployment dan tinjau salinan kode tanpa mengubah database atau deployment aktif. Rincian pekerjaan tersisa ada di [TODO.md](TODO.md).
+
 ## 9 Desember 2026
 
 Branch `development/monitoring-pengisian-nilai` dibuat dari main `2a296b0`. Logika agregasi dan reminder ditambahkan terlebih dahulu di `466986d`, lalu dihubungkan ke menu **Monitoring Pengisian Nilai** untuk admin dan wali kelas di `c4161d1`. Perubahan menunggu peninjauan di [PR #1](https://github.com/jauharisaputra/erapor_smp/pull/1).
