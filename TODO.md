@@ -1,6 +1,5 @@
 # Pekerjaan tersisa
 
-- Hubungkan monitoring ke navigasi admin dan wali kelas.
-- Buat ringkasan, pencarian, filter, indikator progres, dan aksi reminder.
-- Uji alur login dan hak akses di browser dengan API mock, termasuk entri nilai, leger, peringkat, dan cetak rapor.
-- Buka PR ke main setelah perubahan teruji.
+- Tinjau pull request sebelum menggabungkan perubahan ke main.
+- Cocokkan isi kolom `Ampu` dengan penugasan resmi sekolah sebelum memakai monitoring untuk reminder. Akun dengan deskripsi umum perlu penugasan mapel dan rombel yang eksplisit agar muncul.
+- Jika penguncian leger dikelola di deployment Apps Script atau versi lain, verifikasi menggunakan sumber dan deployment uji yang memuat mekanisme tersebut.

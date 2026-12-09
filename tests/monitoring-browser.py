@@ -1,0 +1,225 @@
+"""Uji browser dengan Chromium, Playwright Python, dan salinan lokal Tailwind CDN."""
+
+import argparse
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_URL = "http://127.0.0.1:3000/"
+API_URL = "https://mock-erapor.invalid/exec"
+USERS = [
+    ("admin-uji", "Admin Simulasi", "admin", ""),
+    ("walas-uji", "Wali Simulasi", "walas", "Wali Kelas VII A | Bahasa Indonesia: VII B"),
+    ("guru-uji", "Guru Simulasi <A>", "guru", "Matematika: VII A, VII B; Bahasa Inggris: VII A"),
+    ("guru-selesai", "Guru Simulasi B", "guru", "Informatika: VII B"),
+    ("walas-tanpa-kelas", "Wali Tanpa Rombel", "walas", "Wali Kelas IX Z"),
+]
+USERS = [dict(username=u, nama=n, role=r, ampu=a, password="sandi-simulasi") for u, n, r, a in USERS]
+SISWA = [
+    dict(nis="SIM-1", nama="Siswa Simulasi Satu", kelas="VII A"),
+    dict(nis="SIM-2", nama="Siswa Simulasi Dua", kelas="VII A"),
+    dict(nis="SIM-3", nama="Siswa Simulasi Tiga", kelas="VII B"),
+    dict(nis="SIM-4", nama="Siswa Simulasi Empat", kelas="VIII A"),
+]
+NILAI = [
+    dict(nis="SIM-1", mapel="Matematika", nilai_akhir=80),
+    dict(nis="SIM-2", mapel="Matematika", nilai_akhir=0),
+    dict(nis="SIM-3", mapel="Informatika", nilai_akhir=90),
+]
+
+
+def masuk(page, username, roleselect):
+    page.locator("#login-role").select_option(roleselect)
+    page.locator("#login-user").fill(username)
+    page.locator("#login-pass").fill("sandi-simulasi")
+    page.locator("#btn-login").click()
+    expect(page.locator("#page-title")).to_have_text("Dashboard e-Rapor SMP")
+
+
+def sesi(browser, html, tailwind, width, height):
+    context = browser.new_context(viewport={"width": width, "height": height})
+    mutasi = []
+    tidak_diharapkan = []
+
+    def rute(route):
+        url = route.request.url
+        if url == APP_URL:
+            route.fulfill(status=200, content_type="text/html", body=html)
+        elif url == "https://cdn.tailwindcss.com/":
+            route.fulfill(status=200, content_type="application/javascript", body=tailwind)
+        elif url == "https://unpkg.com/lucide@latest":
+            route.fulfill(status=200, content_type="application/javascript", body="window.lucide = {createIcons() {}};")
+        elif url.startswith(("https://fonts.googleapis.com/", "https://cdn.sheetjs.com/")):
+            route.fulfill(status=200, body="")
+        elif url == API_URL + "?action=getAll":
+            route.fulfill(json={"status": "ok", "data": {"users": USERS, "siswa": SISWA, "nilai": NILAI}})
+        elif url == API_URL and route.request.method == "POST":
+            payload = route.request.post_data_json
+            if payload["action"] == "login":
+                user = next((u for u in USERS if u["username"] == payload["username"]
+                             and u["password"] == payload["password"]), None)
+                public = {k: user[k] for k in ("nama", "role", "ampu")} if user else None
+                route.fulfill(json={"status": "ok", "user": public} if user else {"status": "error"})
+            else:
+                mutasi.append(payload)
+                route.fulfill(json={"status": "ok", "message": "Tersimpan di mock"})
+        else:
+            tidak_diharapkan.append(route.request.resource_type)
+            route.abort()
+
+    context.route("**/*", rute)
+    context.add_init_script(f"""
+        localStorage.setItem('erapor_smp_gas_url', '{API_URL}');
+        window.simulasi = {{ pesan: [], whatsapp: [], peringatan: [], cetak: [], salinManual: [] }};
+        Object.defineProperty(navigator, 'clipboard', {{value: {{
+          async writeText(teks) {{
+            if (window.simulasi.gagalSalin) throw new Error('Clipboard simulasi diblokir');
+            window.simulasi.pesan.push(teks);
+          }}
+        }}}});
+        window.alert = pesan => window.simulasi.peringatan.push(pesan);
+        window.prompt = (_, teks) => window.simulasi.salinManual.push(teks);
+        window.print = () => window.simulasi.cetak.push('rapor');
+        window.open = (url) => {{
+          if (url.startsWith('https://wa.me/')) window.simulasi.whatsapp.push(url);
+          else if (url === '') return {{document: {{
+            write: html => window.simulasi.cetak.push(html.includes('LEGER NILAI KELAS VII A') ? 'leger' : 'lainnya'),
+            close() {{}}
+          }}}};
+          else throw new Error('Popup di luar simulasi');
+        }};
+    """)
+    page = context.new_page()
+    error = []
+    page.on("pageerror", lambda event: error.append(str(event)))
+    page.goto(APP_URL)
+    return page, mutasi, tidak_diharapkan, error
+
+
+def admin(page):
+    masuk(page, "admin-uji", "admin")
+    page.locator("#nav-monitoring-nilai").click()
+    expect(page.locator("#monitoring-jumlah")).to_have_text("3 guru · 5 penugasan")
+    expect(page.locator("#monitoring-nilai")).to_contain_text("Belum ada penugasan mapel terpetakan untuk VIII A")
+    expect(page.locator("#monitoring-nilai > dl dd")).to_have_text(["1", "1", "1"])
+    expect(page.locator("#monitoring-hasil h3")).to_contain_text(
+        ["Wali Simulasi", "Guru Simulasi <A>", "Guru Simulasi B"]
+    )
+    progress = page.get_by_role("progressbar", name="Progres Matematika kelas VII A")
+    expect(progress).to_have_attribute("value", "1")
+    expect(progress).to_have_attribute("max", "2")
+    expect(progress).to_have_css("accent-color", "rgb(29, 78, 216)")
+    ukuran = progress.locator("xpath=../..").evaluate("(e) => getComputedStyle(e).gridTemplateColumns")
+    assert len(ukuran.split()) == 3, ukuran
+
+    page.get_by_label("Cari guru").fill("simulasi <a>")
+    page.locator("#monitoring-kelas").select_option("VII A")
+    page.locator("#monitoring-mapel").select_option("Matematika")
+    page.locator("#monitoring-status").select_option("proses")
+    expect(page.locator("#monitoring-jumlah")).to_have_text("1 guru · 1 penugasan")
+    page.locator("#monitoring-status").select_option("selesai")
+    expect(page.locator("#monitoring-hasil")).to_contain_text("Tidak ada penugasan")
+    page.locator("#monitoring-status").select_option("proses")
+    page.get_by_role("button", name="Salin Pesan Reminder").click()
+    expect(page.get_by_role("status")).to_contain_text("berhasil disalin")
+    pesan = page.evaluate("simulasi.pesan[0]")
+    assert "Matematika — VII A: 1 dari 2" in pesan
+    assert "Matematika — VII B: 1 dari 1" in pesan
+    assert "Bahasa Inggris — VII A: 2 dari 2" in pesan
+    assert "Siswa Simulasi" not in pesan and "sandi-simulasi" not in pesan
+    page.get_by_role("button", name="Kirim Reminder WhatsApp").click()
+    assert page.evaluate("decodeURIComponent(simulasi.whatsapp[0].split('?text=')[1])") == pesan
+    page.evaluate("simulasi.gagalSalin = true")
+    page.get_by_role("button", name="Salin Pesan Reminder").click()
+    page.wait_for_function("simulasi.salinManual.length === 1")
+    assert page.evaluate("simulasi.salinManual[0]") == pesan
+
+
+def walas(page):
+    masuk(page, "walas-uji", "walas")
+    page.locator("#nav-monitoring-nilai").click()
+    expect(page.locator("#monitoring-kelas option")).to_have_text(["Semua kelas", "VII A"])
+    expect(page.locator("#monitoring-jumlah")).to_have_text("1 guru · 2 penugasan")
+    expect(page.locator("#monitoring-nilai")).not_to_contain_text("VII B")
+    assert page.locator("#monitoring-nilai").evaluate("(e) => e.scrollWidth <= e.clientWidth")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    progress = page.get_by_role("progressbar", name="Progres Matematika kelas VII A")
+    ukuran = progress.locator("xpath=../..").evaluate("(e) => getComputedStyle(e).gridTemplateColumns")
+    assert len(ukuran.split()) == 1, ukuran
+    page.get_by_role("button", name="Salin Pesan Reminder").click()
+    expect(page.get_by_role("status")).to_contain_text("berhasil disalin")
+    assert "VII B" not in page.evaluate("simulasi.pesan[0]")
+
+    page.locator("#nav-leger").click()
+    expect(page.locator("#main-content")).to_contain_text("Siswa Simulasi Satu")
+    expect(page.locator("#main-content")).not_to_contain_text("Siswa Simulasi Tiga")
+    expect(page.locator("#main-content")).to_contain_text("Peringkat")
+    assert page.evaluate("dataLeger('VII A').baris.map(b => b.rank)") == [1, None]
+    page.evaluate("selectedKelas = 'VII B'; cetakLeger(); cetakRaporSekelas()")
+    assert page.evaluate("simulasi.peringatan.slice(-2)") == ["Akses kelas ditolak."] * 2
+    page.evaluate("navigate('leger'); cetakLeger()")
+    assert page.evaluate("simulasi.cetak") == ["leger"]
+    page.locator("#nav-cetak-rapor").click()
+    expect(page.locator("#print-area")).to_contain_text("Siswa Simulasi Satu")
+    page.evaluate("cetakRaporSatuan()")
+    assert page.evaluate("simulasi.cetak") == ["leger", "rapor"]
+    isi_nilai(page, "VII B", "Bahasa Indonesia")
+
+
+def guru(page):
+    # Peran dari akun mock harus menang meskipun pengguna memilih admin.
+    masuk(page, "guru-uji", "admin")
+    expect(page.locator("#nav-monitoring-nilai")).to_have_count(0)
+    page.evaluate("navigate('monitoring-nilai')")
+    assert page.evaluate("simulasi.peringatan") == ["Akses menu ditolak."]
+    expect(page.locator("#page-title")).to_have_text("Dashboard e-Rapor SMP")
+    isi_nilai(page, "VII A", "Matematika")
+
+
+def isi_nilai(page, kelas, mapel):
+    page.locator("#nav-input-nilai").click()
+    page.locator("select[onchange^='selectedKelas']").select_option(kelas)
+    page.locator("select[onchange^='selectedMapel']").select_option(mapel)
+    field = page.locator("input[onchange^='updateKomponenAsesmen']").first
+    field.fill("91")
+    field.press("Tab")
+    page.evaluate("simpanNilaiKeServer()")
+
+
+def wali_tanpa_rombel(page):
+    masuk(page, "walas-tanpa-kelas", "walas")
+    page.locator("#nav-monitoring-nilai").click()
+    expect(page.locator("#main-content")).to_contain_text("Akses monitoring tidak tersedia")
+    expect(page.locator("#monitoring-hasil")).to_have_count(0)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tailwind", type=Path, required=True)
+    parser.add_argument("--chromium", default="/usr/bin/chromium")
+    args = parser.parse_args()
+    html = (ROOT / "index.html").read_text()
+    startup = "if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }"
+    assert html.count(startup) == 1
+    html = html.replace(startup, f"db.siswa = []; db.users = []; db.tpList = []; {startup}")
+    tailwind = args.tailwind.read_text()
+    with sync_playwright() as play:
+        browser = play.chromium.launch(executable_path=args.chromium, chromium_sandbox=True)
+        for check, width, height, mapel in [
+            (admin, 1440, 900, None),
+            (walas, 390, 844, "Bahasa Indonesia"),
+            (guru, 1280, 800, "Matematika"),
+            (wali_tanpa_rombel, 390, 844, None),
+        ]:
+            page, mutasi, tidak_diharapkan, error = sesi(browser, html, tailwind, width, height)
+            check(page)
+            assert not tidak_diharapkan, tidak_diharapkan
+            assert not error, error
+            assert [p["action"] for p in mutasi] == (["saveNilai"] if mapel else [])
+            if mapel:
+                assert all(i["mapel"] == mapel and i["nis"].startswith("SIM-") for i in mutasi[0]["items"])
+                assert any("91" in i["komponen_json"] for i in mutasi[0]["items"])
+            page.context.close()
+            print(f"OK: {check.__name__} ({width}×{height})")
+        browser.close()

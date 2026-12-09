@@ -7,3 +7,4 @@
 - Jaga batas peran dan kelas. Jangan mengubah data nilai, akun, kata sandi, atau data pribadi untuk pengujian. Hindari mencetak data bawaan dan kredensial ke log.
 - Jalankan `node --test tests/monitoring-model.test.cjs` untuk perubahan monitoring. Periksa tampilan dan akses melalui alur login yang memakai API mock.
 - Simpan progres teruji bertahap di branch pengembangan, perbarui dokumen progres, lalu buka PR ke main untuk peninjauan.
+- Uji browser dengan Playwright Python dan Chromium. Simpan skrip dari `https://cdn.tailwindcss.com` ke file lokal, lalu jalankan `python3 tests/monitoring-browser.py --tailwind /path/to/tailwind.js`. Uji tersebut memakai salinan HTML yang datanya diganti dengan fixture sebelum sinkronisasi, mencegat semua request browser, dan memerlukan sandbox Chromium yang berfungsi.

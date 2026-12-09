@@ -1500,6 +1500,8 @@
 
     function logout() {
       currentUser = null;
+      filterMonitoring = {};
+      if (currentTab === 'monitoring-nilai') document.getElementById('main-content').replaceChildren();
       document.getElementById('app-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
     }
@@ -1507,6 +1509,7 @@
     const menuAkses = [
         { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', roles: ['guru', 'walas', 'admin'] },
         { id: 'input-nilai', label: 'Nilai Akademik & TP', icon: 'edit-3', roles: ['guru', 'walas', 'admin'] },
+        { id: 'monitoring-nilai', label: 'Monitoring Pengisian Nilai', icon: 'chart-column', roles: ['walas', 'admin'] },
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
         { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
@@ -1575,6 +1578,7 @@
       const titles = {
         'dashboard': 'Dashboard e-Rapor SMP',
         'input-nilai': 'Input Nilai Akhir & Capaian Kompetensi (Fase D)',
+        'monitoring-nilai': 'Monitoring Pengisian Nilai',
         'walas-input': 'Input Data Wali Kelas (Absensi, Ekskul, Kenaikan Kelas)',
         'leger': 'Leger Nilai Kelas & Peringkat',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
@@ -1586,6 +1590,7 @@
       const content = document.getElementById('main-content');
       if (tabId === 'dashboard') renderDashboard(content);
       if (tabId === 'input-nilai') renderInputNilai(content);
+      if (tabId === 'monitoring-nilai') renderMonitoringNilai(content);
       if (tabId === 'walas-input') renderWalasInput(content);
       if (tabId === 'leger') renderLeger(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
@@ -1696,6 +1701,164 @@
         baris.join('\n'),
         'Terima kasih.'
       ].join('\n\n');
+    }
+
+    // ==================== TAMPILAN MONITORING PENGISIAN NILAI ====================
+    let filterMonitoring = {};
+
+    function teksMonitoring(nilai) {
+      const entitas = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+      return String(nilai).replace(/[&<>"']/g, huruf => entitas[huruf]);
+    }
+
+    function barisMonitoring(tugas) {
+      const { kelas, mapel, total, terisi, belumTerisi, status } = tugas;
+      const { label, warna } = statusMonitoring[status];
+      const persen = status === 'proses' ? Math.min(99.9, Math.max(0.1, 100 * terisi / total))
+        : status === 'selesai' ? 100 : 0;
+      return `
+        <li class="grid gap-3 px-4 py-4 xl:grid-cols-3 xl:items-center">
+          <div class="min-w-0 break-words">
+            <p class="font-semibold text-slate-900">${teksMonitoring(mapel)}</p>
+            <p class="text-sm text-slate-600">Kelas ${teksMonitoring(kelas)}</p>
+          </div>
+          <dl class="grid grid-cols-3 gap-2 text-center text-sm">
+            <div class="rounded-lg bg-slate-50 p-2"><dt class="text-xs text-slate-600">Siswa</dt><dd class="font-bold">${total}</dd></div>
+            <div class="rounded-lg bg-emerald-50 p-2"><dt class="text-xs text-emerald-800">Terisi</dt><dd class="font-bold">${terisi}</dd></div>
+            <div class="rounded-lg bg-rose-50 p-2"><dt class="text-xs text-rose-800">Belum terisi</dt><dd class="font-bold">${belumTerisi}</dd></div>
+          </dl>
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-x-3 text-sm font-semibold" style="color:${warna}">
+              <span>${label}</span>
+              <span>${persen.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%</span>
+            </div>
+            <progress class="block w-full h-2 mt-2" style="accent-color:${warna}" value="${terisi}" max="${total}"
+              aria-label="Progres ${teksMonitoring(mapel)} kelas ${teksMonitoring(kelas)}"></progress>
+          </div>
+        </li>`;
+    }
+
+    function renderMonitoringNilai(container) {
+      if (!bolehMenu('monitoring-nilai') || !kelasWalasDiizinkan().length) {
+        container.innerHTML = '<p class="bg-amber-50 border border-amber-300 rounded-lg p-4">Akses monitoring tidak tersedia. Hubungi admin untuk memeriksa data rombel dan penugasan wali kelas.</p>';
+        return;
+      }
+      const { guru, ringkasan, kelasTanpaPenugasan } = dataMonitoringNilai();
+      const semuaTugas = guru.flatMap(g => g.tugas);
+      const kelas = kelasWalasDiizinkan();
+      const mapel = [...new Set(semuaTugas.map(t => t.mapel))].sort((a, b) => a.localeCompare(b, 'id'));
+      const kontrol = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900';
+      const ringkasanHtml = Object.entries(statusMonitoring).map(([status, { label, warna }]) => `
+        <div class="rounded-lg border border-slate-200 border-l-4 bg-white p-3" style="border-left-color:${warna}">
+          <dt class="text-sm text-slate-700">${label}</dt>
+          <dd class="text-2xl font-bold" style="color:${warna}">${ringkasan[status]}</dd>
+        </div>`).join('');
+      const opsi = (daftar, label) => `<option value="">${label}</option>` + daftar.map(([nilai, teks]) =>
+        `<option value="${teksMonitoring(nilai)}">${teksMonitoring(teks)}</option>`).join('');
+      const fokus = container.contains(document.activeElement) ? document.activeElement : null;
+      const fokusFilter = fokus?.dataset.monitoringFilter !== undefined ? fokus.id : '';
+      const kursor = fokusFilter === 'monitoring-cari' ? [fokus.selectionStart, fokus.selectionEnd] : null;
+      container.innerHTML = `
+        <section class="max-w-6xl mx-auto space-y-4" id="monitoring-nilai">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Ringkasan guru</h2>
+            <p class="text-sm text-slate-600 mt-1">
+              ${currentUser.role === 'admin' ? 'Semua rombel' : 'Rombel: ' + kelas.map(teksMonitoring).join(', ')}
+              · ${teksMonitoring(currentUser.semester || '')}
+            </p>
+          </div>
+          <dl class="grid grid-cols-3 gap-2">${ringkasanHtml}</dl>
+          ${kelasTanpaPenugasan.length ? `
+            <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 break-words">
+              Belum ada penugasan mapel terpetakan untuk ${kelasTanpaPenugasan.map(teksMonitoring).join(', ')}.
+            </p>` : ''}
+          <div class="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <label class="min-w-0 text-sm font-medium" for="monitoring-cari">Cari guru
+              <input id="monitoring-cari" data-monitoring-filter="cari" type="search" placeholder="Nama guru" class="${kontrol}">
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-kelas">Kelas
+              <select id="monitoring-kelas" data-monitoring-filter="kelas" class="${kontrol}">${opsi(kelas.map(k => [k, k]), 'Semua kelas')}</select>
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-mapel">Mata pelajaran
+              <select id="monitoring-mapel" data-monitoring-filter="mapel" class="${kontrol}">${opsi(mapel.map(m => [m, m]), 'Semua mata pelajaran')}</select>
+            </label>
+            <label class="min-w-0 text-sm font-medium" for="monitoring-status">Status pengisian
+              <select id="monitoring-status" data-monitoring-filter="status" class="${kontrol}">${opsi(Object.entries(statusMonitoring).map(([key, item]) => [key, item.label]), 'Semua status')}</select>
+            </label>
+          </div>
+          <p class="text-sm text-slate-600">Progres dihitung dari nilai akhir siswa pada penugasan di data Ampu. Reminder merangkum semua kekurangan guru dalam cakupan kelas Anda.</p>
+          <p id="monitoring-jumlah" class="text-sm font-medium text-slate-700" aria-live="polite"></p>
+          <p id="monitoring-umpan-balik" class="text-sm font-medium text-blue-800" role="status" hidden></p>
+          <div id="monitoring-hasil" class="space-y-3"></div>
+        </section>`;
+      const hasil = container.querySelector('#monitoring-hasil');
+      const jumlah = container.querySelector('#monitoring-jumlah');
+      const umpanBalik = container.querySelector('#monitoring-umpan-balik');
+      function tampilkanHasil() {
+        const { cari = '', kelas: kelasFilter, mapel: mapelFilter, status } = filterMonitoring;
+        const query = cari.trim().toLocaleLowerCase('id-ID');
+        const cocok = [];
+        for (const pengajar of guru) {
+          if (!pengajar.nama.toLocaleLowerCase('id-ID').includes(query)) continue;
+          const tugas = pengajar.tugas.filter(t => (!kelasFilter || t.kelas === kelasFilter)
+            && (!mapelFilter || t.mapel === mapelFilter) && (!status || t.status === status));
+          if (tugas.length) cocok.push({ pengajar, tugas });
+        }
+        jumlah.textContent = `${cocok.length} guru · ${cocok.reduce((n, g) => n + g.tugas.length, 0)} penugasan`;
+        umpanBalik.hidden = true;
+        hasil.innerHTML = cocok.map(({ pengajar, tugas }, i) => `
+          <article class="overflow-hidden rounded-xl border border-slate-200 bg-white" data-monitoring-guru>
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3">
+              <h3 class="min-w-0 break-words font-semibold text-slate-900">${teksMonitoring(pengajar.nama)}</h3>
+              ${pengajar.status !== 'selesai' ? `
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" class="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800" data-monitoring-aksi="whatsapp" data-guru="${i}">Kirim Reminder WhatsApp</button>
+                  <button type="button" class="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50" data-monitoring-aksi="salin" data-guru="${i}">Salin Pesan Reminder</button>
+                </div>` : ''}
+            </div>
+            <ul class="divide-y divide-slate-200">${tugas.map(barisMonitoring).join('')}</ul>
+          </article>`).join('') || `
+          <p class="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+            ${guru.length ? 'Tidak ada penugasan yang cocok dengan filter.' : 'Belum ada penugasan guru yang bisa dimonitor.'}
+          </p>`;
+        hasil.querySelectorAll('[data-monitoring-aksi]').forEach(tombol => {
+          tombol.addEventListener('click', async () => {
+            const pengajar = cocok[tombol.dataset.guru].pengajar;
+            const cakupan = kelasWalasDiizinkan();
+            if (currentTab !== 'monitoring-nilai' || !bolehMenu('monitoring-nilai')
+              || !pengajar.tugas.every(t => cakupan.includes(t.kelas))) return;
+            const pesan = pesanReminderMonitoring(pengajar);
+            if (!pesan) return;
+            if (tombol.dataset.monitoringAksi === 'whatsapp') {
+              window.open(`https://wa.me/?text=${encodeURIComponent(pesan)}`, '_blank', 'noopener,noreferrer');
+              return;
+            }
+            try {
+              await navigator.clipboard.writeText(pesan);
+              umpanBalik.textContent = `Pesan reminder untuk ${pengajar.nama} berhasil disalin.`;
+              umpanBalik.hidden = false;
+            } catch {
+              prompt('Salin pesan reminder berikut:', pesan);
+            }
+          });
+        });
+      }
+      for (const field of container.querySelectorAll('[data-monitoring-filter]')) {
+        const key = field.dataset.monitoringFilter;
+        field.value = filterMonitoring[key] || '';
+        if (field.tagName === 'SELECT' && field.selectedIndex === -1) field.value = '';
+        filterMonitoring[key] = field.value;
+        field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', () => {
+          filterMonitoring[key] = field.value;
+          tampilkanHasil();
+        });
+      }
+      tampilkanHasil();
+      const fieldFokus = fokusFilter ? document.getElementById(fokusFilter) : null;
+      if (fieldFokus) {
+        fieldFokus.focus({ preventScroll: true });
+        if (kursor) fieldFokus.setSelectionRange(...kursor);
+      }
     }
 
     // ==================== VIEW 1: DASHBOARD ====================
