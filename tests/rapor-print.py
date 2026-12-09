@@ -104,13 +104,20 @@ with sync_playwright() as play:
     overflow_bk = pages(page, "print-overflow-bk")
     assert page_for(overflow_bk, "MULAIBK") == 1 < page_for(overflow_bk, "AKHIRBK")
     assert page_for(overflow_bk, "B. EKSTRAKURIKULER") == page_for(overflow_bk, "Kepala Simulasi")
-    prepare("VII A", 1, 0, True)
+    prepare("VII B", 1, 0, True)
     page.emulate_media(media="print")
-    delta = page.locator(".rapor-biodata-pengesahan").evaluate("""el => el.children[1].firstElementChild.getBoundingClientRect().top - el.children[0].getBoundingClientRect().top""")
+    delta, ukuran = page.locator(".rapor-biodata-pengesahan").evaluate("""el => {
+      const foto = el.children[0];
+      const tanggal = el.children[1].querySelector('p');
+      return [tanggal.getBoundingClientRect().top - foto.getBoundingClientRect().top,
+        getComputedStyle(tanggal).fontSize];
+    }""")
     assert abs(delta) <= 1, delta
+    assert ukuran == "16px", ukuran  # 12 pt
     grade7 = pages(page, "print-grade7")
     assert len(grade7) == 4, [p[:150] for p in grade7]
     assert page_for(grade7, "IDENTITAS PESERTA DIDIK") == 1
+    assert "Pemangkat, 20 Desember 2026" in grade7[1]
     assert page_for(grade7, "MULAIBK") == 3
     prepare("IX B", 2, 0, False)
     bulk = pages(page, "print-bulk")

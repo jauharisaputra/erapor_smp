@@ -14,6 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     body { font-family: 'Inter', sans-serif; }
+    .rapor-biodata-pengesahan { font-size: 12pt; line-height: 1.25; }
     
     /* Pengaturan Khusus Cetak Rapor & Ekspor PDF Akun (A4) */
     @media print {
@@ -3428,7 +3429,7 @@
             <tr><td class="py-0.5">17.</td><td class="py-0.5">Pekerjaan Wali Peserta Didik</td><td>:</td><td>${b.pekerjaanWali || '-'}</td></tr>
           </table>
 
-          <div class="rapor-biodata-pengesahan mt-10 flex items-start justify-end text-xs sm:pr-9">
+          <div class="rapor-biodata-pengesahan mt-10 flex items-start justify-end sm:pr-9">
             <div class="shrink-0">
               ${fotoHtml}
             </div>
