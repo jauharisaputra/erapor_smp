@@ -42,6 +42,7 @@ def sesi(browser, html, tailwind, width, height):
     context = browser.new_context(viewport={"width": width, "height": height})
     mutasi = []
     tidak_diharapkan = []
+    api = []
 
     def rute(route):
         url = route.request.url
@@ -54,9 +55,11 @@ def sesi(browser, html, tailwind, width, height):
         elif url.startswith(("https://fonts.googleapis.com/", "https://cdn.sheetjs.com/")):
             route.fulfill(status=200, body="")
         elif url == API_URL + "?action=getAll":
+            api.append("getAll")
             route.fulfill(json={"status": "ok", "data": {"users": USERS, "siswa": SISWA, "nilai": NILAI}})
         elif url == API_URL and route.request.method == "POST":
             payload = route.request.post_data_json
+            api.append(payload["action"])
             if payload["action"] == "login":
                 user = next((u for u in USERS if u["username"] == payload["username"]
                              and u["password"] == payload["password"]), None)
@@ -99,7 +102,9 @@ def sesi(browser, html, tailwind, width, height):
     error = []
     page.on("pageerror", lambda event: error.append(str(event)))
     page.goto(APP_URL)
-    return page, mutasi, tidak_diharapkan, error
+    assert page.evaluate("syncFromGoogleSheets()") is False
+    assert api == []
+    return page, mutasi, tidak_diharapkan, error, api
 
 
 def admin(page):
@@ -251,15 +256,27 @@ def wali_tanpa_rombel(page):
     expect(page.locator("#monitoring-hasil")).to_have_count(0)
 
 
+def login_ditolak(page):
+    page.locator("#login-user").fill("cache-simulasi")
+    page.locator("#login-pass").fill("sandi-simulasi")
+    page.locator("#btn-login").click()
+    page.wait_for_function("simulasi.peringatan.includes('Server menolak login.')")
+    expect(page.locator("#app-screen")).to_be_hidden()
+    assert page.evaluate("syncFromGoogleSheets()") is False
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--tailwind", type=Path, required=True)
     parser.add_argument("--chromium", default="/usr/bin/chromium")
     args = parser.parse_args()
     html = (ROOT / "index.html").read_text()
-    startup = "if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }"
+    startup = "setSyncBadge('local', GAS_WEB_APP_URL ? 'Menunggu login server' : 'Mode Lokal');"
     assert html.count(startup) == 1
-    html = html.replace(startup, f"db.siswa = []; db.users = []; db.tpList = []; {startup}")
+    html = html.replace(startup, """
+      db.siswa = []; db.tpList = [];
+      db.users = [{username: 'cache-simulasi', password: 'sandi-simulasi', role: 'admin'}];
+    """ + startup)
     tailwind = args.tailwind.read_text()
     with sync_playwright() as play:
         browser = play.chromium.launch(executable_path=args.chromium, chromium_sandbox=True)
@@ -268,9 +285,14 @@ if __name__ == "__main__":
             (walas, 390, 844, "Bahasa Indonesia"),
             (guru, 1280, 800, "Matematika"),
             (wali_tanpa_rombel, 390, 844, None),
+            (login_ditolak, 1280, 800, None),
         ]:
-            page, mutasi, tidak_diharapkan, error = sesi(browser, html, tailwind, width, height)
+            page, mutasi, tidak_diharapkan, error, api = sesi(browser, html, tailwind, width, height)
             check(page)
+            if check is login_ditolak:
+                assert api == ["login"], api
+            else:
+                assert api[:2] == ["login", "getAll"], api
             assert not tidak_diharapkan, tidak_diharapkan
             assert not error, error
             assert [p["action"] for p in mutasi] == (["saveNilai"] if mapel else [])

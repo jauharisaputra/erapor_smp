@@ -1119,8 +1119,14 @@
     }
 
     // ==================== API HELPER (GOOGLE APPS SCRIPT) ====================
+    let gasLoginUrl = null;
+    function adaLoginGas() {
+      return !!(currentUser && gasLoginUrl && gasLoginUrl === GAS_WEB_APP_URL);
+    }
+
     async function callGasPost(payload) {
       if (!GAS_WEB_APP_URL) return null;
+      if (payload.action !== 'login' && !adaLoginGas()) throw new Error('Masuk ke server sebelum menyinkronkan data.');
       const res = await fetch(GAS_WEB_APP_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -1141,7 +1147,10 @@
         setSyncBadge('local', 'Mode Lokal (Belum Terhubung GAS)');
         return false;
       }
+      if (!adaLoginGas()) return false;
       if (syncSedangJalan) return false;
+      const penggunaSinkron = currentUser;
+      const urlSinkron = GAS_WEB_APP_URL;
       syncSedangJalan = true;
       let sukses = false;
       // Salinan data lokal: data yang belum ada di Sheets tidak boleh hilang (akan dimigrasikan ke Sheets).
@@ -1150,25 +1159,15 @@
       const lokalTp = Array.isArray(db.tpList) ? db.tpList.slice() : [];
       try {
         setSyncBadge('loading', 'Memuat dari Google Sheets...');
-        const res = await fetch(`${GAS_WEB_APP_URL}?action=getAll`);
+        const res = await fetch(`${urlSinkron}?action=getAll`);
         const json = await res.json();
+        if (currentUser !== penggunaSinkron || !adaLoginGas() || GAS_WEB_APP_URL !== urlSinkron) return false;
         const kelasSheet = ((json && json.data && json.data.siswa) || []).map(r => String(r.kelas || '').trim().toUpperCase());
         const cocokSmp = kelasSheet.filter(k => /^(VII|VIII|IX)(\b|[ .\-_]|$)/.test(k)).length;
         if (json.status === 'ok' && json.data && kelasSheet.length > 0 && cocokSmp < kelasSheet.length * 0.5) {
           gasValid = false;
           gasInfoTolak = `kelas contoh di Sheets: "${kelasSheet[0]}"`;
-          if (GAS_WEB_APP_URL !== GAS_URL_BAWAAN) {
-            // Link yang tersimpan di browser ini salah (bukan database SMP): buang, pakai link bawaan sekolah,
-            // dan kembalikan daftar akun ke bawaan karena bisa tercemar data Sheets yang salah.
-            console.warn('URL tersimpan salah, kembali ke link bawaan sekolah.');
-            try { localStorage.removeItem('erapor_smp_gas_url'); } catch (_) {}
-            GAS_WEB_APP_URL = GAS_URL_BAWAAN;
-            gasValid = null;
-            db.users = PRESET_DATABASE_GURU.map(u => ({ ...u }));
-            saveDbLocal();
-            syncSedangJalan = false;
-            return await syncFromGoogleSheets();
-          }
+          gasLoginUrl = null;
           setSyncBadge('local', 'URL Sheets BUKAN database SMP (mode lokal)');
           console.warn(`getAll mengembalikan ${kelasSheet.length} siswa dengan kelas non-SMP: URL Apps Script salah?`);
           return false;
@@ -1328,7 +1327,7 @@
     // agar ketikan yang belum disimpan tidak tertimpa.
     const TAB_INPUT = ['input-nilai', 'walas-input'];
     async function segarkanOtomatis() {
-      if (!GAS_WEB_APP_URL || !currentUser || document.hidden || syncSedangJalan || nilaiBelumDisimpan) return;
+      if (!adaLoginGas() || document.hidden || syncSedangJalan || nilaiBelumDisimpan) return;
       if (TAB_INPUT.includes(currentTab)) return;
       if (!document.getElementById('modal-ganti-password').classList.contains('hidden')) return;
       const ok = await syncFromGoogleSheets();
@@ -1336,6 +1335,7 @@
     }
     async function segarkanManual() {
       if (!GAS_WEB_APP_URL) { alert("URL Google Sheets belum diatur."); return; }
+      if (!adaLoginGas()) { alert("Masuk kembali untuk menyinkronkan Google Sheets."); return; }
       if ((nilaiBelumDisimpan || TAB_INPUT.includes(currentTab)) && !confirm("Muat ulang dari Google Sheets? Perubahan/impor nilai yang belum disimpan akan hilang.")) return;
       nilaiBelumDisimpan = false;
       const ok = await syncFromGoogleSheets();
@@ -1348,6 +1348,7 @@
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();
       currentUser = null;
+      gasLoginUrl = null;
       const role = document.getElementById('login-role').value;
       const semester = document.getElementById('login-semester').value;
       const username = document.getElementById('login-user').value.trim();
@@ -1369,19 +1370,15 @@
              (String(u.password) === password || String(u.password).trim() === passwordTrim)
       );
 
-      let gasSucceeded = false;
-      if (GAS_WEB_APP_URL && gasValid === null) {
-        for (let i = 0; i < 40 && gasValid === null && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
-      }
-      if (GAS_WEB_APP_URL && gasValid !== false) {
+      if (GAS_WEB_APP_URL) {
+        const urlLogin = GAS_WEB_APP_URL;
         btn.disabled = true;
         btn.innerHTML = `<span class="animate-spin">⏳</span> Memverifikasi...`;
         try {
           const authRes = await callGasPost({ action: "login", username, password });
           if (authRes && authRes.status === "ok" && authRes.user) {
-            gasSucceeded = true;
-            const resolvedRole = authRes.user.role || localMatchedUser?.role;
-            if (!Object.hasOwn(roleNames, resolvedRole)) throw new Error("Peran akun tidak valid");
+            const resolvedRole = authRes.user.role;
+            if (GAS_WEB_APP_URL !== urlLogin || !Object.hasOwn(roleNames, resolvedRole)) throw new Error("Respons login tidak valid");
             currentUser = {
               nama: authRes.user.nama || localMatchedUser?.nama || "Jauhari Saputra, S.Kom.",
               role: resolvedRole,
@@ -1389,21 +1386,18 @@
               roleLabel: roleNames[resolvedRole] || roleNames[role],
               semester: semester
             };
-          } else if (authRes && authRes.status === "error") {
-            if (!localMatchedUser) {
-              alert(authRes.message || "Username atau password salah.");
-              btn.disabled = false;
-              btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
-              lucide.createIcons();
-              return;
-            }
+            gasLoginUrl = urlLogin;
+          } else {
+            alert("Server menolak login.");
+            return;
           }
         } catch (err) {
           console.warn("GAS login fallback ke mode lokal:", err);
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
+          lucide.createIcons();
         }
-        btn.disabled = false;
-        btn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Masuk Aplikasi`;
-        lucide.createIcons();
       }
 
       if (!currentUser) {
@@ -1437,7 +1431,7 @@
       document.getElementById('app-screen').classList.remove('hidden');
 
       renderSidebar();
-      if (GAS_WEB_APP_URL) {
+      if (adaLoginGas()) {
         await syncFromGoogleSheets();
       } else {
         setSyncBadge('local', 'Mode Lokal Aktif');
@@ -1500,6 +1494,7 @@
 
     function logout() {
       currentUser = null;
+      gasLoginUrl = null;
       filterMonitoring = {};
       document.getElementById('main-content').replaceChildren();
       document.getElementById('app-screen').classList.add('hidden');
@@ -5338,13 +5333,20 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
     }
 
     async function saveGasUrl() {
+      if (!bolehMenu('data-master')) return;
       const input = document.getElementById('gas-url-input');
       // Kolom kosong = pakai link bawaan sekolah
       const url = (input.value || '').trim() || GAS_URL_BAWAAN;
       input.value = url;
+      const berubah = url !== GAS_WEB_APP_URL;
       GAS_WEB_APP_URL = url;
       gasValid = null;
       localStorage.setItem('erapor_smp_gas_url', url);
+      if (berubah || !adaLoginGas()) {
+        logout();
+        alert("Link tersimpan. Masuk kembali untuk menyinkronkan data dari server.");
+        return;
+      }
       for (let i = 0; i < 40 && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
       const ok = await syncFromGoogleSheets();
       alert(ok
@@ -5512,7 +5514,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       }
     }
 
-    if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }
+    setSyncBadge('local', GAS_WEB_APP_URL ? 'Menunggu login server' : 'Mode Lokal');
     lucide.createIcons();
   </script>
 </body>
