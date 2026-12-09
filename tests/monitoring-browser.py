@@ -265,6 +265,50 @@ def login_ditolak(page):
     assert page.evaluate("syncFromGoogleSheets()") is False
 
 
+def lab_apps_script(browser):
+    halaman = (ROOT / "security/apps-script/Lab.html").read_text()
+    context = browser.new_context()
+    context.route("**/*", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=halaman
+    ) if route.request.url == APP_URL else route.abort())
+    context.add_init_script("""
+      window.uji = {signedIn: false, calls: []};
+      window.google = {script: {run: {
+        withSuccessHandler(ok) {
+          return {withFailureHandler() {
+            return {eraporApi(action, request) {
+              uji.calls.push([action, request]);
+              if (!uji.signedIn) return ok({ok: false, code: 'UNAUTHENTICATED'});
+              if (action === 'session') return ok({ok: true, data: {role: 'guru'}});
+              ok({ok: true, data: {students: [{name: 'Siswa Lab Simulasi'}]}});
+            }};
+          }};
+        }
+      }}};
+    """)
+    page = context.new_page()
+    page.goto(APP_URL)
+    assert page.evaluate("uji.calls") == []
+    expect(page.get_by_role("button", name="Baca nilai mapel")).to_be_hidden()
+    page.get_by_role("button", name="Periksa sesi Google").click()
+    expect(page.get_by_role("status")).to_contain_text("UNAUTHENTICATED")
+    page.evaluate("uji.signedIn = true")
+    page.get_by_role("button", name="Periksa sesi Google").click()
+    expect(page.get_by_role("button", name="Baca laporan kelas")).to_be_hidden()
+    page.get_by_label("ID kelas").fill("VII-A")
+    page.get_by_label("ID mapel").fill("MTK")
+    page.get_by_role("button", name="Baca nilai mapel").click()
+    expect(page.locator("#result")).to_contain_text("Siswa Lab Simulasi")
+    page.evaluate("uji.signedIn = false")
+    page.get_by_role("button", name="Baca nilai mapel").click()
+    expect(page.get_by_role("status")).to_contain_text("UNAUTHENTICATED")
+    expect(page.locator("#result")).to_be_empty()
+    expect(page.locator("#actions")).to_be_hidden()
+    assert [call[0] for call in page.evaluate("uji.calls")] == ["session", "session", "getAll", "getAll"]
+    context.close()
+    print("OK: lab_apps_script")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--tailwind", type=Path, required=True)
@@ -301,4 +345,5 @@ if __name__ == "__main__":
                 assert any("91" in i["komponen_json"] for i in mutasi[0]["items"])
             page.context.close()
             print(f"OK: {check.__name__} ({width}×{height})")
+        lab_apps_script(browser)
         browser.close()

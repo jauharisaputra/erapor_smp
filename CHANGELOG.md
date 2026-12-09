@@ -15,3 +15,9 @@
 - Pisahkan penugasan Ampu yang ambigu dari ringkasan progres guru dan tampilkan penanda verifikasi pada baris yang dapat dipetakan.
 - Validasi kecocokan rombel wali secara eksplisit, dan periksa peran serta rombel pada fungsi leger, peringkat, penyusunan rapor, unduh, dan cetak.
 - Tambah regresi data simulasi untuk Ampu parsial, pemanggilan fungsi laporan, cakupan seluruh kelas admin, serta cetak yang tertunda saat logout.
+
+### Audit Google Apps Script
+
+- Tunda sinkronisasi frontend legacy sampai login server diterima untuk endpoint yang sama.
+- Tambah kandidat Apps Script terpisah yang memeriksa identitas Google Workspace, peran, rombel, dan penugasan mapel pada setiap RPC. Sertakan halaman uji dan regresi dengan mock.
+- Dokumentasikan kontrak legacy, batas verifikasi backend, dan informasi proyek yang diperlukan untuk audit deployment aktif.
