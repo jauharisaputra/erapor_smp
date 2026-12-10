@@ -126,11 +126,11 @@ def main():
         sas = page.locator("input[onchange*=\"'sa'\"]").first
         sas.fill("100")
         sas.press("Tab")
-        # Tiga TP aktif berisi 60, 0, 0; rata-rata lingkup 20 dan SAS 100 menghasilkan 60.
-        expect(page.get_by_text("NA: 60 (Perlu Bimbingan)")).to_be_visible()
+        # Satu komponen TP lama berisi 60; sas 100 menghasilkan nilai akhir 80.
+        expect(page.get_by_text("NA: 80 (Tuntas)")).to_be_visible()
         _, rows = data_unduhan(page, "Unduh Nilai Akhir")
-        assert rows[4][0] == "Catatan" and rows[-2][-1] == 60
-        periksa_nilai_rapor(page, 60, "Perlu pendampingan")
+        assert rows[4][0] == "Catatan" and rows[-2][-1] == 80
+        periksa_nilai_rapor(page, 80, "Perlu pendampingan")
         page.locator("#nav-input-nilai").click()
         page.evaluate("simpanNilaiKeServer()")
         assert page.evaluate("nilaiBelumDisimpan") is True
@@ -138,7 +138,7 @@ def main():
         page.evaluate("simpanNilaiKeServer()")
         assert page.evaluate("nilaiBelumDisimpan") is False
         assert [payload["action"] for payload in writes] == ["saveNilai", "saveNilai"]
-        assert writes[-1]["items"][0]["nilai_akhir"] == 60
+        assert writes[-1]["items"][0]["nilai_akhir"] == 80
 
         buffer = BytesIO()
         workbook = Workbook()
@@ -152,7 +152,7 @@ def main():
             "buffer": buffer.getvalue()
         })
         page.wait_for_function("db.siswa[1].nilaiMapel.Matematika.nilai === 50")
-        assert page.evaluate("db.siswa[0].nilaiMapel.Matematika.nilai") == 60
+        assert page.evaluate("db.siswa[0].nilaiMapel.Matematika.nilai") == 80
         assert not errors, errors
         browser.close()
     print("OK: nilai tersimpan, unduh guru dan wali, rapor, izin kelas, edit, konfirmasi server dan impor")

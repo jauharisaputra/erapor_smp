@@ -878,7 +878,7 @@
         const siswa = {};
         db.siswa.forEach(s => {
           siswa[s.nis] = {
-            nilaiMapel: s.nilaiMapel,
+            nilaiMapel: nilaiTanpaDraf(s),
             absensi: s.absensi,
             ekskul: s.ekskul,
             catatanWalas: s.catatanWalas,
@@ -1029,7 +1029,6 @@
           logoSekolah: db.sekolah.logoSekolah || "",
           ttdKepsek: db.sekolah.ttdKepsek || "",
           stempelSekolah: db.sekolah.stempelSekolah || "",
-          ttdWalas: db.sekolah.ttdWalas || "",
           ttdWalasPerKelas: db.sekolah.ttdWalasPerKelas || {},
           walasNamaPerKelas: db.sekolah.walasNamaPerKelas || {},
           walasNipPerKelas: db.sekolah.walasNipPerKelas || {},
@@ -1069,7 +1068,7 @@
       return {
         nama: nama || db.sekolah.walas || "Wali Kelas",
         nip: nip || db.sekolah.nipWalas || "-",
-        ttd: ttd || db.sekolah.ttdWalas || ""
+        ttd
       };
     }
 
@@ -1155,12 +1154,12 @@
         setSyncBadge('local', 'Mode Lokal (Belum Terhubung GAS)');
         return false;
       }
-      if (syncSedangJalan) return false;
+      if (syncSedangJalan || sedangSimpanNilai) return false;
       syncSedangJalan = true;
       let sukses = false;
       // Salinan data lokal: data yang belum ada di Sheets tidak boleh hilang (akan dimigrasikan ke Sheets).
       const lokalSiswa = {};
-      db.siswa.forEach(x => { lokalSiswa[x.nis] = x; });
+      db.siswa.forEach(x => { lokalSiswa[x.nis] = { ...x, nilaiMapel: nilaiTanpaDraf(x) }; });
       const lokalTp = Array.isArray(db.tpList) ? db.tpList.slice() : [];
       try {
         setSyncBadge('loading', 'Memuat dari Google Sheets...');
@@ -1215,8 +1214,6 @@
               ...(t.kelas ? { kelas: String(t.kelas) } : {})
             }));
           }
-          // Ada impor/ketikan nilai yang belum disimpan selama sinkron berjalan -> jangan ditimpa
-          const adaEditanLokal = nilaiBelumDisimpan;
           if (json.data.siswa && json.data.siswa.length > 0) {
             const nilaiRows = json.data.nilai || [];
             const walasRows = json.data.walas || [];
@@ -1242,10 +1239,6 @@
                   nilai: Number(n.nilai_akhir) || 0
                 };
               });
-              if (adaEditanLokal && lokalSiswa[nisStr]) {
-                const lm = lokalSiswa[nisStr].nilaiMapel || {};
-                Object.keys(lm).forEach(mp => { if (lm[mp] && Number(lm[mp].nilai) > 0) s.nilaiMapel[mp] = lm[mp]; });
-              }
               const w = walasRows.find(x => String(x.nis).trim() === nisStr);
               if (w) {
                 s.absensi = { sakit: Number(w.sakit) || 0, izin: Number(w.izin) || 0, alpa: Number(w.alpa) || 0 };
@@ -1287,7 +1280,7 @@
               upNilai.push({
                 nis: s.nis, mapel, nilai_akhir: m.nilai, tp_tercapai: m.tercapai || [], tp_bimbingan: m.perluBimbingan || [],
                 deskripsi: m.deskripsi || "",
-                komponen_json: JSON.stringify({ formatif: m.formatif || [], sumatifLingkup: m.sumatifLingkup || [], sumatifAkhir: m.sumatifAkhir || 0, kktp: m.kktp || 75 })
+                komponen_json: komponenNilaiJson(m)
               });
             });
             const adaWalasLokal = lo.absensi && ((Number(lo.absensi.sakit) || 0) + (Number(lo.absensi.izin) || 0) + (Number(lo.absensi.alpa) || 0) > 0 || (lo.catatanWalas && lo.catatanWalas !== 'Tetap semangat belajar dan jaga kedisiplinan.') || lo.kenaikan);
@@ -1322,8 +1315,8 @@
           applyBiodata8335TKJ10();
           loadBiodataLocal();
           saveDbLocal();
+          pulihkanDrafNilai();
           syncTerakhirMs = Date.now();
-          if (!adaEditanLokal) nilaiBelumDisimpan = false;
           sukses = true;
           setSyncBadge('online', `Terhubung Sheets (${db.siswa.length} Siswa)`);
         } else {
@@ -1350,8 +1343,8 @@
     }
     async function segarkanManual() {
       if (!GAS_WEB_APP_URL) { alert("URL Google Sheets belum diatur."); return; }
-      if ((nilaiBelumDisimpan || TAB_INPUT.includes(currentTab)) && !confirm("Muat ulang dari Google Sheets? Perubahan/impor nilai yang belum disimpan akan hilang.")) return;
-      nilaiBelumDisimpan = false;
+      if (sedangSimpanNilai) return;
+      if (TAB_INPUT.includes(currentTab) && !confirm("Muat ulang dari Google Sheets? Draf nilai akademik di perangkat ini tetap dipertahankan. Perubahan lain yang belum disimpan dapat tertimpa.")) return;
       const ok = await syncFromGoogleSheets();
       if (ok && currentUser) navigate(currentTab);
     }
@@ -1443,6 +1436,7 @@
       }
 
       currentUser.loginUsername = username;
+      currentUser.idPenilaian = await idAkunPenilaian(username);
       document.getElementById('user-name').textContent = currentUser.nama;
       document.getElementById('user-role-label').textContent = currentUser.roleLabel;
       document.getElementById('badge-semester').textContent = currentUser.semester;
@@ -1456,6 +1450,7 @@
       } else {
         setSyncBadge('local', 'Mode Lokal Aktif');
       }
+      pulihkanDrafNilai();
       navigate('dashboard');
     });
 
@@ -1513,6 +1508,11 @@
     }
 
     function logout() {
+      db.siswa.forEach(s => {
+        s.nilaiMapel = nilaiTanpaDraf(s);
+        nilaiSebelumDraf.delete(s);
+      });
+      nilaiBelumDisimpan = false;
       currentUser = null;
       document.getElementById('app-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
@@ -1572,6 +1572,7 @@
       if (!bolehMenu(tabId)) { if (currentUser) alert('Akses menu ditolak.'); return; }
       const tabSebelumnya = currentTab;
       currentTab = tabId;
+      if (tabId === 'input-nilai' && tabId !== tabSebelumnya) pulihkanKonteksInput();
       if (GAS_WEB_APP_URL && currentUser && tabId !== tabSebelumnya && (TAB_INPUT.includes(tabId) || tabId === 'leger') && !syncSedangJalan && !nilaiBelumDisimpan && Date.now() - syncTerakhirMs > 15000) {
         // Ambil nilai terbaru dari guru lain sebelum halaman input ditampilkan
         syncFromGoogleSheets().then(ok => { if (ok && currentTab === tabId) navigate(tabId); });
@@ -1685,6 +1686,16 @@
 
     // ==================== VIEW 2: INPUT NILAI & TP (FLEKSIBEL PER GURU, KKM, BOBOT & JUMLAH TP) ====================
     const PENILAIAN_CONFIG_KEY = 'erapor_smp_penilaian_config_v1';
+    const DRAF_NILAI_KEY = 'erapor_smp_draf_nilai_v1';
+    const KONTEKS_NILAI_KEY = 'erapor_smp_konteks_input_v1';
+    const nilaiSebelumDraf = new WeakMap();
+    let sedangSimpanNilai = false;
+    const pengaturanBawaan = {
+      kkm: 75, useBobot: false, bobotFormatif: 20, bobotSumatifLm: 50, bobotSumatifAkhir: 30,
+      jumlahTp: 3, jumlahFormatif: 2, pakaiSumatifAkhir: true
+    };
+    let drafNilai = {};
+    try { drafNilai = JSON.parse(localStorage.getItem(DRAF_NILAI_KEY)) || {}; } catch (_) {}
     let penilaianConfigMap = {};
     try {
       const rawCfg = localStorage.getItem(PENILAIAN_CONFIG_KEY);
@@ -1702,41 +1713,152 @@
       return String(currentUser.username || currentUser.nama || 'default').trim().toLowerCase();
     }
 
-    function getScopeKey(kelas, mapel, teacherKey = null) {
-      const tKey = (teacherKey || getActiveTeacherKey()).toLowerCase();
-      const kKey = String(kelas || selectedKelas || 'ALL').trim().toUpperCase();
-      const mKey = String(mapel || selectedMapel || '').trim().toLowerCase();
-      return `${tKey}__${kKey}__${mKey}`;
+    function akunPenilaian() {
+      return String(currentUser?.loginUsername || currentUser?.username || getActiveTeacherKey()).trim().toLowerCase();
     }
 
-    function getPenilaianConfig(kelas, mapel, teacherKey = null) {
-      const scope = getScopeKey(kelas, mapel, teacherKey);
-      if (!penilaianConfigMap[scope]) {
-        penilaianConfigMap[scope] = {
-          kkm: 75,
-          useBobot: false,
-          bobotFormatif: 20,
-          bobotSumatifLm: 50,
-          bobotSumatifAkhir: 30,
-          jumlahTp: 3,
-          jumlahFormatif: 2,
-          pakaiSumatifAkhir: true
-        };
+    async function idAkunPenilaian(username) {
+      if (!globalThis.crypto?.subtle) return null;
+      const kunci = new TextEncoder().encode(`erapor-smp/${String(username).trim().toLowerCase()}`);
+      const hash = await crypto.subtle.digest('SHA-256', kunci);
+      return Array.from(new Uint8Array(hash), v => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    function periodePenilaian() {
+      const { tahun, semester } = getSemesterInfo();
+      return `${tahun} ${semester}`;
+    }
+
+    function getScopeKey(kelas, mapel) {
+      return JSON.stringify([GAS_WEB_APP_URL, akunPenilaian(), periodePenilaian(), String(kelas).trim().toUpperCase(), mapel]);
+    }
+
+    function simpanKonteksInput() {
+      if (!getDaftarKelas().includes(selectedKelas) || !getMapelForContext(selectedKelas).includes(selectedMapel)) return;
+      try {
+        localStorage.setItem(KONTEKS_NILAI_KEY + getScopeKey('', ''), JSON.stringify([selectedKelas, selectedMapel]));
+      } catch (_) {}
+    }
+
+    function pulihkanKonteksInput() {
+      let pilihan;
+      try { pilihan = JSON.parse(localStorage.getItem(KONTEKS_NILAI_KEY + getScopeKey('', ''))); } catch (_) {}
+      if (Array.isArray(pilihan) && getDaftarKelas().includes(pilihan[0]) && getMapelForContext(pilihan[0]).includes(pilihan[1])) {
+        [selectedKelas, selectedMapel] = pilihan;
+        return;
       }
-      const cfg = penilaianConfigMap[scope];
-      if (cfg.kkm === undefined) cfg.kkm = 75;
-      if (cfg.useBobot === undefined) cfg.useBobot = false;
-      if (cfg.bobotFormatif === undefined) cfg.bobotFormatif = 20;
-      if (cfg.bobotSumatifLm === undefined) cfg.bobotSumatifLm = 50;
-      if (cfg.bobotSumatifAkhir === undefined) cfg.bobotSumatifAkhir = 30;
-      if (!cfg.jumlahTp || cfg.jumlahTp < 1) cfg.jumlahTp = 3;
-      if (cfg.jumlahFormatif === undefined) cfg.jumlahFormatif = 2;
-      if (cfg.pakaiSumatifAkhir === undefined) cfg.pakaiSumatifAkhir = true;
-      return cfg;
+      if (!currentUser?.idPenilaian) return;
+      const kunci = `${currentUser.idPenilaian}/${periodePenilaian()}`;
+      let waktu = 0;
+      for (const siswa of db.siswa) {
+        for (const [mapel, nilai] of Object.entries(nilaiTanpaDraf(siswa) || {})) {
+          const tanggal = nilai?.pengaturanGuru?.[kunci]?.disimpanPada;
+          if (!Number.isFinite(tanggal) || tanggal <= waktu || !getMapelForContext(siswa.kelas).includes(mapel)) continue;
+          selectedKelas = siswa.kelas;
+          selectedMapel = mapel;
+          waktu = tanggal;
+        }
+      }
+    }
+
+    function pengaturanValid(sumber, bawaan = pengaturanBawaan) {
+      return Object.fromEntries(Object.keys(pengaturanBawaan).map(k => {
+        const nilai = sumber?.[k];
+        if (typeof bawaan[k] === 'boolean') return [k, typeof nilai === 'boolean' ? nilai : bawaan[k]];
+        if (!Number.isFinite(nilai)) return [k, bawaan[k]];
+        if (k === 'jumlahTp') return [k, Math.max(1, Math.min(8, Math.trunc(nilai)))];
+        if (k === 'jumlahFormatif') return [k, Math.max(0, Math.min(6, Math.trunc(nilai)))];
+        return [k, Math.max(k === 'kkm' ? 1 : 0, Math.min(100, nilai))];
+      }));
+    }
+
+    function getPenilaianConfig(kelas, mapel) {
+      const scope = getScopeKey(kelas, mapel);
+      const kodeKelas = String(kelas).trim().toUpperCase();
+      const data = db.siswa.filter(s => String(s.kelas).trim().toUpperCase() === kodeKelas)
+        .map(s => nilaiTanpaDraf(s)?.[mapel]).filter(Boolean);
+      const kunciGuru = currentUser?.idPenilaian ? `${currentUser.idPenilaian}/${periodePenilaian()}` : null;
+      let terbaru;
+      for (const nilai of data) {
+        const pengaturan = kunciGuru && nilai.pengaturanGuru?.[kunciGuru];
+        if (!Number.isFinite(pengaturan?.revisi) || !pengaturan.config) continue;
+        if (!terbaru || terbaru.revisi < pengaturan.revisi) terbaru = pengaturan;
+      }
+      if (terbaru && (!penilaianConfigMap[scope] || (penilaianConfigMap[scope].revisi || 0) < terbaru.revisi)) {
+        penilaianConfigMap[scope] = { ...pengaturanValid(terbaru.config), revisi: terbaru.revisi };
+      }
+      if (!penilaianConfigMap[scope]) {
+        const kunciLama = `${getActiveTeacherKey()}__${kodeKelas}__${String(mapel).toLowerCase()}`;
+        const lokalLama = penilaianConfigMap[kunciLama];
+        const nilaiLama = data.filter(v => !v.pengaturanGuru && (nilaiAkhirTerisi(v) || v.kktp));
+        const tp = tpTeksScope(getActiveTeacherKey(), mapel, kodeKelas);
+        const cfg = { ...pengaturanBawaan };
+        const kkm = nilaiLama.find(v => Number(v.kktp) >= 1 && Number(v.kktp) <= 100)?.kktp;
+        const formatif = nilaiLama.find(v => Array.isArray(v.formatif))?.formatif;
+        const lingkup = nilaiLama.find(v => v.sumatifLingkup?.length)?.sumatifLingkup;
+        if (kkm) cfg.kkm = Number(kkm);
+        if (formatif) cfg.jumlahFormatif = Math.min(6, formatif.length);
+        if (tp.length || lingkup) cfg.jumlahTp = Math.min(8, tp.length || lingkup.length);
+        penilaianConfigMap[scope] = pengaturanValid(lokalLama, cfg);
+      }
+      return penilaianConfigMap[scope];
+    }
+
+    function nilaiTanpaDraf(siswa) {
+      const lama = nilaiSebelumDraf.get(siswa);
+      if (!lama?.size) return siswa.nilaiMapel;
+      const nilai = { ...siswa.nilaiMapel };
+      for (const [mapel, data] of lama) {
+        if (data === undefined) delete nilai[mapel];
+        else nilai[mapel] = data;
+      }
+      return nilai;
+    }
+
+    function pakaiDrafNilai(siswa, mapel, data) {
+      if (!nilaiSebelumDraf.has(siswa)) nilaiSebelumDraf.set(siswa, new Map());
+      const awal = nilaiSebelumDraf.get(siswa);
+      if (!awal.has(mapel)) awal.set(mapel, siswa.nilaiMapel?.[mapel]);
+      if (!siswa.nilaiMapel) siswa.nilaiMapel = {};
+      siswa.nilaiMapel[mapel] = data;
+    }
+
+    function simpanDrafLokal() {
+      try { localStorage.setItem(DRAF_NILAI_KEY, JSON.stringify(drafNilai)); }
+      catch (_) { setSyncBadge('local', 'Draf hanya tersimpan di tab ini'); }
+    }
+
+    function catatDrafNilai(siswa, mapel, data, langsungSimpan = true) {
+      const scope = getScopeKey(siswa.kelas, mapel);
+      drafNilai[scope] = { ...drafNilai[scope], [siswa.nis]: data };
+      pakaiDrafNilai(siswa, mapel, data);
+      nilaiBelumDisimpan = true;
+      if (langsungSimpan) simpanDrafLokal();
+    }
+
+    function pulihkanDrafNilai() {
+      if (!currentUser) return;
+      nilaiBelumDisimpan = false;
+      for (const siswa of db.siswa) {
+        for (const mapel of getMapelForContext(siswa.kelas)) {
+          const data = drafNilai[getScopeKey(siswa.kelas, mapel)]?.[siswa.nis];
+          if (!data) continue;
+          pakaiDrafNilai(siswa, mapel, data);
+          nilaiBelumDisimpan = true;
+        }
+      }
+    }
+
+    function komponenNilaiJson(nilai) {
+      return JSON.stringify({
+        formatif: nilai.formatif || [], sumatifLingkup: nilai.sumatifLingkup || [],
+        sumatifAkhir: nilai.sumatifAkhir || 0, kktp: nilai.kktp || 75, pengaturanGuru: nilai.pengaturanGuru
+      });
     }
 
     function updatePenilaianConfigField(field, rawValue) {
       const cfg = getPenilaianConfig(selectedKelas, selectedMapel);
+      cfg.revisi = Math.max(Date.now(), (cfg.revisi || 0) + 1);
       if (field === 'useBobot' || field === 'pakaiSumatifAkhir') {
         cfg[field] = !!rawValue;
       } else if (field === 'jumlahTp') {
@@ -1776,7 +1898,7 @@
         tp.mapel === mapel && (tp.teacherKey || '').toLowerCase() === tKey && (tp.kelas || '').toUpperCase() === kKey
       ));
       daftarTeks.forEach((teks, idx) => db.tpList.push({ id: `TP${idx + 1}`, mapel, teks, teacherKey: tKey, kelas: kKey }));
-      const cfg = getPenilaianConfig(kKey, mapel, tKey);
+      const cfg = getPenilaianConfig(kKey, mapel);
       cfg.jumlahTp = Math.max(1, daftarTeks.length);
       syncTpScopeToSheets(tKey, kKey, mapel, daftarTeks);
     }
@@ -1810,7 +1932,7 @@
     function getTpListForScope(kelas, mapel, teacherKey = null) {
       const tKey = (teacherKey || getActiveTeacherKey()).toLowerCase();
       const kKey = String(kelas || selectedKelas || '').trim().toUpperCase();
-      const cfg = getPenilaianConfig(kelas, mapel, tKey);
+      const cfg = getPenilaianConfig(kelas, mapel);
 
       // 1. Cari TP spesifik milik guru + kelas + mapel ini
       let scoped = db.tpList.filter(tp =>
@@ -1820,7 +1942,7 @@
       );
 
       // 1b. Kelas ini belum punya TP sendiri, tetapi kelas sejenjang (mis. VII A) sudah: ikuti TP tersebut
-      if (!scoped.length && currentUser && tKey === getActiveTeacherKey() && tpSamakanAktif()) {
+      if (!scoped.length && !cfg.revisi && currentUser && tKey === getActiveTeacherKey() && tpSamakanAktif()) {
         for (const sib of kelasSejenjangLain(kKey)) {
           const teksSib = tpTeksScope(tKey, mapel, String(sib).trim().toUpperCase());
           if (teksSib.length) {
@@ -1924,6 +2046,14 @@
       return dataNilai;
     }
 
+    function salinKomponenNilai(sumber = {}, cfg) {
+      return ensureKomponenNilai({
+        ...sumber,
+        formatif: Array.isArray(sumber.formatif) ? [...sumber.formatif] : undefined,
+        sumatifLingkup: Array.isArray(sumber.sumatifLingkup) ? [...sumber.sumatifLingkup] : undefined
+      }, cfg);
+    }
+
     function hitungNilaiAkhirFleksibel(dataNilai, cfg) {
       const jmlF = cfg.jumlahFormatif;
       const jmlTp = cfg.jumlahTp;
@@ -2014,15 +2144,18 @@
 
     function perbaruiPenilaianKelas(kelas, mapel, cfg, hitungUlang) {
       const tp = getTpListForScope(kelas, mapel);
+      let berubah = false;
       for (const siswa of db.siswa) {
         if (siswa.kelas !== kelas) continue;
-        const nilai = siswa.nilaiMapel?.[mapel];
-        if (!nilaiAkhirTerisi(nilai)) continue;
-        ensureKomponenNilai(nilai, cfg);
+        const nilaiLama = siswa.nilaiMapel?.[mapel];
+        if (!nilaiAkhirTerisi(nilaiLama)) continue;
+        const nilai = salinKomponenNilai(nilaiLama, cfg);
         if (hitungUlang) nilai.nilai = hitungNilaiAkhirFleksibel(nilai, cfg);
         terapkanKetercapaianOtomatis(mapel, nilai, cfg, tp);
-        nilaiBelumDisimpan = true;
+        catatDrafNilai(siswa, mapel, nilai, false);
+        berubah = true;
       }
+      if (berubah) simpanDrafLokal();
     }
 
     let showKonfigPenilaian = true;
@@ -2042,6 +2175,7 @@
       if (!mapelTersedia.includes(selectedMapel)) {
         selectedMapel = mapelTersedia[0];
       }
+      simpanKonteksInput();
       const mapelAktif = selectedMapel;
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
@@ -2065,11 +2199,7 @@
       let rows = siswaList.map((s, idx) => {
         const sumber = s.nilaiMapel?.[mapelAktif] || {};
         // Normalisasi salinan agar membuka layar dengan bobot lokal tidak menulis ulang nilai dan deskripsi rapor.
-        const dataNilai = ensureKomponenNilai({
-          ...sumber,
-          formatif: Array.isArray(sumber.formatif) ? [...sumber.formatif] : undefined,
-          sumatifLingkup: Array.isArray(sumber.sumatifLingkup) ? [...sumber.sumatifLingkup] : undefined
-        }, cfg);
+        const dataNilai = salinKomponenNilai(sumber, cfg);
         const nilaiAkhir = nilaiAkhirTerisi(sumber);
         const tuntas = nilaiAkhir !== null && nilaiAkhir >= cfg.kkm;
         const predikat = nilaiAkhir >= 90 ? 'Sangat Baik' : tuntas ? 'Tuntas' : 'Perlu Bimbingan';
@@ -2219,10 +2349,11 @@
                 </button>
                 <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 <button onclick="simpanNilaiKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
-                  <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai
+                  <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai &amp; Pengaturan
                 </button>
               </div>
             </div>
+            <p class="px-4 pb-3 text-xs text-slate-600">Draf tersimpan di perangkat ini. Untuk membukanya di perangkat lain, simpan nilai dan pengaturan ke Google Sheets.</p>
             <div class="mx-4 mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-[220px]">
                 <p class="text-xs font-bold text-emerald-900">Impor Nilai melalui Excel</p>
@@ -2254,7 +2385,7 @@
                 <div class="bg-white p-2.5 rounded-lg border border-indigo-100">
                   <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Jumlah TP</label>
                   <select onchange="updatePenilaianConfigField('jumlahTp', this.value)" class="w-full px-2 py-1 border rounded font-bold text-blue-900 bg-white">
-                    ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${cfg.jumlahTp === n ? 'selected' : ''}>${n} TP (${n} Kolom LM)</option>`).join('')}
+                    ${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${cfg.jumlahTp === n ? 'selected' : ''}>${n} TP (${n} Kolom LM)</option>`).join('')}
                   </select>
                 </div>
 
@@ -2436,16 +2567,16 @@
             const sa = kolSA ? skor(row[kolSA], "Sumatif Akhir", s.nama) : null;
             if (sa === null && [...f, ...lm].every(n => n === null)) return;
             ensureSiswaDefaults(s);
-            const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || {}, cfg);
+            const d = salinKomponenNilai(s.nilaiMapel[mapelAktif], cfg);
             f.forEach((n, i) => { if (n !== null) d.formatif[i] = n; });
             lm.forEach((n, i) => { if (n !== null) d.sumatifLingkup[i] = n; });
             if (sa !== null) d.sumatifAkhir = sa;
             d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
             terapkanKetercapaianOtomatis(mapelAktif, d, cfg, tpAktif);
-            s.nilaiMapel[mapelAktif] = d;
+            catatDrafNilai(s, mapelAktif, d, false);
             updated++;
           });
-          if (updated > 0) nilaiBelumDisimpan = true;
+          if (updated > 0) simpanDrafLokal();
           navigate('input-nilai');
           lucide.createIcons();
           const baris = [`Impor nilai selesai (${mapelAktif} – ${selectedKelas}).`, `Siswa diperbarui: ${updated}`];
@@ -2469,15 +2600,14 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       if (!s.nilaiMapel) s.nilaiMapel = {};
-      const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" }, cfg);
-      nilaiBelumDisimpan = true;
+      const d = salinKomponenNilai(s.nilaiMapel[mapelAktif], cfg);
       const num = Math.max(0, Math.min(100, Number(val) || 0));
       if (jenis === 'f') d.formatif[idx] = num;
       if (jenis === 's') d.sumatifLingkup[idx] = num;
       if (jenis === 'sa') d.sumatifAkhir = num;
       d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
       terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
-      s.nilaiMapel[mapelAktif] = d;
+      catatDrafNilai(s, mapelAktif, d);
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -2488,9 +2618,7 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       if (!confirm(`Reset seluruh nilai ${s.nama} pada mata pelajaran "${mapelAktif}" menjadi 0?`)) return;
-      nilaiBelumDisimpan = true;
-      if (!s.nilaiMapel) s.nilaiMapel = {};
-      s.nilaiMapel[mapelAktif] = {
+      catatDrafNilai(s, mapelAktif, {
         nilai: 0,
         formatif: Array(cfg.jumlahFormatif).fill(0),
         sumatifLingkup: Array(cfg.jumlahTp).fill(0),
@@ -2499,7 +2627,7 @@
         tercapai: [],
         perluBimbingan: [],
         deskripsi: ""
-      };
+      });
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -2510,10 +2638,8 @@
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) return;
       if (!confirm(`Reset seluruh nilai ${siswaList.length} siswa kelas ${selectedKelas} untuk mata pelajaran "${mapelAktif}" menjadi 0?`)) return;
-      nilaiBelumDisimpan = true;
       siswaList.forEach(s => {
-        if (!s.nilaiMapel) s.nilaiMapel = {};
-        s.nilaiMapel[mapelAktif] = {
+        catatDrafNilai(s, mapelAktif, {
           nilai: 0,
           formatif: Array(cfg.jumlahFormatif).fill(0),
           sumatifLingkup: Array(cfg.jumlahTp).fill(0),
@@ -2522,7 +2648,7 @@
           tercapai: [],
           perluBimbingan: [],
           deskripsi: ""
-        };
+        });
       });
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
@@ -2531,48 +2657,88 @@
     function updateNilaiAngka(nis, val) {
       const s = db.siswa.find(x => x.nis === nis);
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
-      nilaiBelumDisimpan = true;
-      if (s && s.nilaiMapel[mapelAktif]) s.nilaiMapel[mapelAktif].nilai = parseInt(val) || 0;
+      if (s?.nilaiMapel?.[mapelAktif]) catatDrafNilai(s, mapelAktif, {
+        ...s.nilaiMapel[mapelAktif], nilai: parseInt(val) || 0
+      });
     }
 
     function updateDeskripsiManual(nis, val) {
       const s = db.siswa.find(x => x.nis === nis);
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
-      nilaiBelumDisimpan = true;
-      if (s && s.nilaiMapel[mapelAktif]) s.nilaiMapel[mapelAktif].deskripsi = val;
+      if (s?.nilaiMapel?.[mapelAktif]) catatDrafNilai(s, mapelAktif, {
+        ...s.nilaiMapel[mapelAktif], deskripsi: val
+      });
     }
 
     async function simpanNilaiKeServer() {
+      if (sedangSimpanNilai || !bolehMenu('input-nilai') || !getDaftarKelas().includes(selectedKelas)) return;
+      if (syncSedangJalan) { alert('Tunggu pemuatan nilai selesai, lalu simpan kembali.'); return; }
+      const pengguna = currentUser;
+      const kelas = selectedKelas;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      const scope = getScopeKey(kelas, mapelAktif);
+      const cfg = getPenilaianConfig(kelas, mapelAktif);
+      const revisi = cfg.revisi || Date.now();
+      const kunciGuru = pengguna.idPenilaian ? `${pengguna.idPenilaian}/${periodePenilaian()}` : null;
+      const pengaturan = {
+        revisi, disimpanPada: Date.now(),
+        config: Object.fromEntries(Object.keys(pengaturanBawaan).map(k => [k, cfg[k]]))
+      };
       const siswaList = getFilteredSiswa();
-      const items = siswaList.map(s => {
-        const m = s.nilaiMapel?.[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" };
-        return {
+      const snapshot = siswaList.map(s => {
+        const nilai = { ...(s.nilaiMapel?.[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" }) };
+        if (kunciGuru) nilai.pengaturanGuru = {
+          ...nilaiTanpaDraf(s)?.[mapelAktif]?.pengaturanGuru,
+          [kunciGuru]: pengaturan
+        };
+        return { siswa: s, draf: drafNilai[scope]?.[s.nis], nilai };
+      });
+      const items = snapshot.map(({ siswa: s, nilai: m }) => ({
           nis: s.nis,
           mapel: mapelAktif,
           nilai_akhir: m.nilai,
           tp_tercapai: m.tercapai,
           tp_bimbingan: m.perluBimbingan,
           deskripsi: m.deskripsi,
-          komponen_json: JSON.stringify({ formatif: m.formatif || [], sumatifLingkup: m.sumatifLingkup || [], sumatifAkhir: m.sumatifAkhir || 0, kktp: m.kktp || 75 })
-        };
-      });
+          komponen_json: komponenNilaiJson(m)
+      }));
 
       if (!GAS_WEB_APP_URL) {
-        alert(`Tersimpan di memori lokal (${items.length} siswa kelas ${selectedKelas}). Isi URL Apps Script di menu Admin untuk menyimpan ke Google Sheets.`);
+        alert('Draf nilai dan pengaturan ada di perangkat ini. Hubungkan Google Sheets untuk memakainya di perangkat lain.');
         return;
       }
 
+      sedangSimpanNilai = true;
       setSyncBadge('loading', 'Menyimpan Nilai...');
       try {
         const res = await callGasPost({ action: "saveNilai", items });
         if (res?.status !== 'ok') throw new Error(res?.message || 'Server belum mengonfirmasi penyimpanan nilai.');
-        nilaiBelumDisimpan = false;
+        for (const { siswa: s, draf, nilai } of snapshot) {
+          const masihDraf = drafNilai[scope]?.[s.nis];
+          if (masihDraf === draf && draf) delete drafNilai[scope][s.nis];
+          if (currentUser !== pengguna) continue;
+          if (masihDraf && masihDraf !== draf) {
+            nilaiSebelumDraf.get(s)?.set(mapelAktif, nilai);
+          } else {
+            nilaiSebelumDraf.get(s)?.delete(mapelAktif);
+            if (!s.nilaiMapel) s.nilaiMapel = {};
+            s.nilaiMapel[mapelAktif] = nilai;
+          }
+        }
+        if (drafNilai[scope] && !Object.keys(drafNilai[scope]).length) delete drafNilai[scope];
+        simpanDrafLokal();
+        if (currentUser !== pengguna) return;
+        cfg.revisi = Math.max(revisi, cfg.revisi || 0);
+        savePenilaianConfigLocal();
+        saveDbLocal();
+        pulihkanDrafNilai();
         setSyncBadge('online', 'Nilai Tersimpan');
         alert(res.message || "Berhasil menyimpan nilai!");
       } catch (err) {
         setSyncBadge('local', 'Gagal Simpan');
         alert("Gagal mengirim data ke Google Sheets: " + err.message);
+      } finally {
+        sedangSimpanNilai = false;
       }
     }
 
@@ -2963,10 +3129,11 @@
     function persistScopedTpArray(kelas, mapel, arr, tpLamaOverride) {
       const tKey = getActiveTeacherKey();
       const kKey = String(kelas || '').trim().toUpperCase();
-      const cfg = getPenilaianConfig(kelas, mapel, tKey);
+      const cfg = getPenilaianConfig(kelas, mapel);
       const jumlahTpLama = cfg.jumlahTp;
       const tpSebelumnya = tpLamaOverride || tpTeksScope(tKey, mapel, kKey);
       cfg.jumlahTp = Math.max(1, arr.length);
+      cfg.revisi = Math.max(Date.now(), (cfg.revisi || 0) + 1);
       savePenilaianConfigLocal();
 
       db.tpList = db.tpList.filter(tp => !(
@@ -4069,9 +4236,9 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5">
-                  <i data-lucide="stamp" class="w-4 h-4 text-blue-700"></i> Pengaturan Tanda Tangan Digital Massal (Otomatis untuk Seluruh Siswa Kelas ${selectedKelas || ''})
+                  <i data-lucide="stamp" class="w-4 h-4 text-blue-700"></i> Pengaturan Tanda Tangan Digital
                 </h4>
-                <p class="text-xs text-slate-500">Unggah gambar tanda tangan (PNG/JPG transparan atau latar putih) atau gambar langsung di kanvas. Otomatis diterapkan ke seluruh rapor saat dicetak sekelas.</p>
+                <p class="text-xs text-slate-500">Di browser ini, tanda tangan kepala sekolah dan stempel berlaku untuk seluruh kelas. Tanda tangan wali kelas berlaku hanya untuk kelas yang dipilih.</p>
               </div>
               <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 bg-white px-3 py-1.5 rounded-lg border cursor-pointer">
                 <input type="checkbox" ${db.sekolah.useDigitalSign !== false ? 'checked' : ''} onchange="toggleUseDigitalSign(this.checked)" class="rounded text-blue-600">
@@ -4257,52 +4424,49 @@
     }
 
     function handleUploadTtd(event, target) {
+      const kelas = selectedKelas;
+      const pengguna = currentUser;
+      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(kelas)) return;
       const input = event && event.target;
       const file = input && input.files && input.files[0];
       if (!file) return;
       compressImageDataUrl(file, 360, 160, (dataUrl) => {
-        if (target === 'kepsek') {
-          db.sekolah.ttdKepsek = dataUrl;
-        } else if (target === 'stempel') {
-          db.sekolah.stempelSekolah = dataUrl;
-        } else if (target === 'walas') {
-          const k = String(selectedKelas || "").trim();
-          if (!db.sekolah.ttdWalasPerKelas) db.sekolah.ttdWalasPerKelas = {};
-          db.sekolah.ttdWalasPerKelas[k] = dataUrl;
-          db.sekolah.ttdWalas = dataUrl;
-        }
-        db.sekolah.useDigitalSign = true;
-        saveSekolahTtdLocal();
         if (input) input.value = "";
-        renderCetakRapor(document.getElementById('main-content'));
-        if (window.lucide) lucide.createIcons();
+        if (currentUser === pengguna) simpanGambarTtd(kelas, target, dataUrl);
       }, (message) => {
         if (input) input.value = "";
         alert(message);
       });
     }
 
-    function hapusTtdKepsek() {
-      db.sekolah.ttdKepsek = "";
+    function simpanGambarTtd(kelas, target, gambar) {
+      if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(kelas)) return;
+      if (target === 'kepsek') db.sekolah.ttdKepsek = gambar;
+      else if (target === 'stempel') db.sekolah.stempelSekolah = gambar;
+      else if (target === 'walas') {
+        const k = String(kelas).trim();
+        if (!db.sekolah.ttdWalasPerKelas) db.sekolah.ttdWalasPerKelas = {};
+        if (gambar) db.sekolah.ttdWalasPerKelas[k] = gambar;
+        else delete db.sekolah.ttdWalasPerKelas[k];
+      } else return;
+      if (gambar) db.sekolah.useDigitalSign = true;
       saveSekolahTtdLocal();
-      renderCetakRapor(document.getElementById('main-content'));
-      lucide.createIcons();
+      if (currentTab === 'cetak-rapor') {
+        renderCetakRapor(document.getElementById('main-content'));
+        lucide.createIcons();
+      }
+    }
+
+    function hapusTtdKepsek() {
+      simpanGambarTtd(selectedKelas, 'kepsek', '');
     }
 
     function hapusStempelSekolah() {
-      db.sekolah.stempelSekolah = "";
-      saveSekolahTtdLocal();
-      renderCetakRapor(document.getElementById('main-content'));
-      lucide.createIcons();
+      simpanGambarTtd(selectedKelas, 'stempel', '');
     }
 
     function hapusTtdWalas(kelas) {
-      const k = String(kelas || "").trim();
-      if (db.sekolah.ttdWalasPerKelas) delete db.sekolah.ttdWalasPerKelas[k];
-      db.sekolah.ttdWalas = "";
-      saveSekolahTtdLocal();
-      renderCetakRapor(document.getElementById('main-content'));
-      lucide.createIcons();
+      simpanGambarTtd(kelas, 'walas', '');
     }
 
     function initSignPad(canvasId) {
@@ -4394,19 +4558,7 @@
     function saveSignPad(canvasId, target) {
       const canvas = document.getElementById(canvasId);
       if (!canvas) return;
-      const dataUrl = canvas.toDataURL('image/png');
-      if (target === 'kepsek') {
-        db.sekolah.ttdKepsek = dataUrl;
-      } else if (target === 'walas') {
-        const k = String(selectedKelas || "").trim();
-        if (!db.sekolah.ttdWalasPerKelas) db.sekolah.ttdWalasPerKelas = {};
-        db.sekolah.ttdWalasPerKelas[k] = dataUrl;
-        db.sekolah.ttdWalas = dataUrl;
-      }
-      db.sekolah.useDigitalSign = true;
-      saveSekolahTtdLocal();
-      renderCetakRapor(document.getElementById('main-content'));
-      lucide.createIcons();
+      simpanGambarTtd(selectedKelas, target, canvas.toDataURL('image/png'));
     }
 
     function updatePreviewRapor(nis) {
@@ -5104,7 +5256,7 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
       setMasterImportContext(); downloadTemplateNilaiExcel();
     }
     function importNilaiDariMaster(event) {
-      setMasterImportContext(); handleImportNilaiExcel(event);
+      setMasterImportContext(); simpanKonteksInput(); handleImportNilaiExcel(event);
     }
 
     async function saveGasUrl() {
