@@ -1235,11 +1235,11 @@
               });
               nilaiRows.filter(n => String(n.nis).trim() === nisStr).forEach(n => {
                 s.nilaiMapel[am(n.mapel)] = {
-                  nilai: Number(n.nilai_akhir) || 0,
                   tercapai: n.tp_tercapai ? String(n.tp_tercapai).split(",").map(x => x.trim()).filter(Boolean) : [],
                   perluBimbingan: n.tp_bimbingan ? String(n.tp_bimbingan).split(",").map(x => x.trim()).filter(Boolean) : [],
                   deskripsi: String(n.deskripsi || ""),
-                  ...(() => { try { return n.komponen_json ? JSON.parse(n.komponen_json) : {}; } catch (_) { return {}; } })()
+                  ...(() => { try { return n.komponen_json ? JSON.parse(n.komponen_json) : {}; } catch (_) { return {}; } })(),
+                  nilai: Number(n.nilai_akhir) || 0
                 };
               });
               if (adaEditanLokal && lokalSiswa[nisStr]) {
@@ -1750,6 +1750,7 @@
         cfg[field] = Math.max(0, Math.min(100, Number(rawValue) || 0));
       }
       savePenilaianConfigLocal();
+      perbaruiPenilaianKelas(selectedKelas, selectedMapel, cfg, field !== 'kkm');
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -1926,7 +1927,6 @@
     function hitungNilaiAkhirFleksibel(dataNilai, cfg) {
       const jmlF = cfg.jumlahFormatif;
       const jmlTp = cfg.jumlahTp;
-      const kkm = Number(cfg.kkm) || 75;
 
       const fList = jmlF > 0
         ? (dataNilai.formatif || []).slice(0, jmlF).map(Number).filter(n => !isNaN(n))
@@ -1961,20 +1961,12 @@
         nilaiAkhir = Number(dataNilai.nilai) || 0;
       }
 
-      const tuntasKkm = nilaiAkhir >= kkm;
-      let predikat = tuntasKkm ? "Tuntas" : "Belum Tuntas";
-      if (nilaiAkhir >= 90) predikat = "Sangat Baik";
-      else if (nilaiAkhir >= kkm) predikat = "Tuntas";
-      else predikat = "Perlu Bimbingan";
+      return nilaiAkhir;
+    }
 
-      return {
-        rataFormatif: rataFormatif.toFixed(1),
-        rataSumatifLingkup: rataSumatifLm.toFixed(1),
-        nilaiAkhir,
-        predikat,
-        tuntasKkm,
-        kkm
-      };
+    function nilaiAkhirTerisi(dataNilai) {
+      const nilai = Number(String(dataNilai?.nilai ?? '').trim().replace(',', '.'));
+      return Number.isFinite(nilai) && nilai > 0 ? nilai : null;
     }
 
     function terapkanKetercapaianOtomatis(mapelAktif, dataNilai, cfg, tpAktif) {
@@ -2020,6 +2012,19 @@
       return { tpAktif, tercapai, perluBimbingan, kkm };
     }
 
+    function perbaruiPenilaianKelas(kelas, mapel, cfg, hitungUlang) {
+      const tp = getTpListForScope(kelas, mapel);
+      for (const siswa of db.siswa) {
+        if (siswa.kelas !== kelas) continue;
+        const nilai = siswa.nilaiMapel?.[mapel];
+        if (!nilaiAkhirTerisi(nilai)) continue;
+        ensureKomponenNilai(nilai, cfg);
+        if (hitungUlang) nilai.nilai = hitungNilaiAkhirFleksibel(nilai, cfg);
+        terapkanKetercapaianOtomatis(mapel, nilai, cfg, tp);
+        nilaiBelumDisimpan = true;
+      }
+    }
+
     let showKonfigPenilaian = true;
 
     function toggleKonfigPenilaian() {
@@ -2058,22 +2063,16 @@
       `).join('');
 
       let rows = siswaList.map((s, idx) => {
-        ensureSiswaDefaults(s);
-        if (!s.nilaiMapel[mapelAktif]) {
-          s.nilaiMapel[mapelAktif] = {
-            nilai: 0,
-            formatif: Array(cfg.jumlahFormatif).fill(0),
-            sumatifLingkup: Array(cfg.jumlahTp).fill(0),
-            sumatifAkhir: 0,
-            kktp: cfg.kkm,
-            tercapai: [],
-            perluBimbingan: [],
-            deskripsi: ""
-          };
-        }
-        const dataNilai = ensureKomponenNilai(s.nilaiMapel[mapelAktif], cfg);
-        const kalkulasi = hitungNilaiAkhirFleksibel(dataNilai, cfg);
-        dataNilai.nilai = kalkulasi.nilaiAkhir;
+        const sumber = s.nilaiMapel?.[mapelAktif] || {};
+        // Normalisasi salinan agar membuka layar dengan bobot lokal tidak menulis ulang nilai dan deskripsi rapor.
+        const dataNilai = ensureKomponenNilai({
+          ...sumber,
+          formatif: Array.isArray(sumber.formatif) ? [...sumber.formatif] : undefined,
+          sumatifLingkup: Array.isArray(sumber.sumatifLingkup) ? [...sumber.sumatifLingkup] : undefined
+        }, cfg);
+        const nilaiAkhir = nilaiAkhirTerisi(sumber);
+        const tuntas = nilaiAkhir !== null && nilaiAkhir >= cfg.kkm;
+        const predikat = nilaiAkhir >= 90 ? 'Sangat Baik' : tuntas ? 'Tuntas' : 'Perlu Bimbingan';
         const statusOtomatis = terapkanKetercapaianOtomatis(mapelAktif, dataNilai, cfg, tpAktif);
 
         // Input Formatif dinamis (0 s.d. 6 kolom)
@@ -2160,8 +2159,8 @@
               </div>
               <div class="mt-1.5 flex items-center justify-between text-[11px] px-1 gap-2">
                 <span class="text-slate-500">KKM: <b>${cfg.kkm}</b></span>
-                <span class="font-bold ${kalkulasi.tuntasKkm ? 'text-emerald-700' : 'text-rose-700'} text-xs">
-                  NA: ${kalkulasi.nilaiAkhir} (${kalkulasi.predikat})
+                <span class="font-bold ${nilaiAkhir === null ? 'text-slate-600' : tuntas ? 'text-emerald-700' : 'text-rose-700'} text-xs">
+                  NA: ${nilaiAkhir === null ? 'Belum diisi' : `${nilaiAkhir} (${predikat})`}
                 </span>
                 <button onclick="resetNilaiSiswa('${s.nis}')" class="px-1.5 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded text-[10px] font-semibold flex items-center gap-0.5" title="Reset nilai siswa ini ke 0">
                   <i data-lucide="rotate-ccw" class="w-2.5 h-2.5"></i> Reset
@@ -2172,14 +2171,14 @@
               <div class="bg-slate-50 p-2 rounded border border-slate-200">
                 <div class="text-[10px] text-slate-500 mb-1 flex justify-between">
                   <span>Batas KKM: <b>${statusOtomatis.kkm}</b> (${tpAktif.length} TP)</span>
-                  <span>NA: <b>${kalkulasi.nilaiAkhir}</b></span>
+                  <span>NA: <b>${nilaiAkhir ?? '-'}</b></span>
                 </div>
                 ${tpRowsHtml}
               </div>
             </td>
             <td class="p-3 min-w-[240px]">
               <div class="p-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-700 leading-relaxed min-h-[78px]">
-                ${dataNilai.deskripsi}
+                ${sumber.deskripsi || dataNilai.deskripsi}
               </div>
             </td>
           </tr>
@@ -2218,6 +2217,7 @@
                 <button onclick="resetNilaiKelasMapel()" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Reset Kelas
                 </button>
+                <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 <button onclick="simpanNilaiKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai
                 </button>
@@ -2396,6 +2396,7 @@
           const nisKey = headerMap["nis"];
           const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
           const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
+          const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
 
           // Kolom nilai yang dikenali
           const kolF = [], kolS = [];
@@ -2430,12 +2431,17 @@
             const s = siswaKelas.get(nis);
             if (!s) { (semuaNis.has(nis) ? kelasLain : tdkDitemukan).push(nis); return; }
             if (kolMapel && String(row[kolMapel] || "").trim() && normH(row[kolMapel]) !== normH(mapelAktif)) { mapelBeda++; return; }
+            const f = kolF.map((k, i) => k ? skor(row[k], `Formatif ${i + 1}`, s.nama) : null);
+            const lm = kolS.map((k, i) => k ? skor(row[k], `Sumatif TP${i + 1}`, s.nama) : null);
+            const sa = kolSA ? skor(row[kolSA], "Sumatif Akhir", s.nama) : null;
+            if (sa === null && [...f, ...lm].every(n => n === null)) return;
             ensureSiswaDefaults(s);
             const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || {}, cfg);
-            kolF.forEach((k, i) => { if (!k) return; const n = skor(row[k], `Formatif ${i + 1}`, s.nama); if (n !== null) d.formatif[i] = n; });
-            kolS.forEach((k, i) => { if (!k) return; const n = skor(row[k], `Sumatif TP${i + 1}`, s.nama); if (n !== null) d.sumatifLingkup[i] = n; });
-            if (kolSA) { const n = skor(row[kolSA], "Sumatif Akhir", s.nama); if (n !== null) d.sumatifAkhir = n; }
-            d.nilai = hitungNilaiAkhirFleksibel(d, cfg).nilaiAkhir;
+            f.forEach((n, i) => { if (n !== null) d.formatif[i] = n; });
+            lm.forEach((n, i) => { if (n !== null) d.sumatifLingkup[i] = n; });
+            if (sa !== null) d.sumatifAkhir = sa;
+            d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+            terapkanKetercapaianOtomatis(mapelAktif, d, cfg, tpAktif);
             s.nilaiMapel[mapelAktif] = d;
             updated++;
           });
@@ -2462,14 +2468,15 @@
       if (!s) return;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
+      if (!s.nilaiMapel) s.nilaiMapel = {};
       const d = ensureKomponenNilai(s.nilaiMapel[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" }, cfg);
       nilaiBelumDisimpan = true;
       const num = Math.max(0, Math.min(100, Number(val) || 0));
       if (jenis === 'f') d.formatif[idx] = num;
       if (jenis === 's') d.sumatifLingkup[idx] = num;
       if (jenis === 'sa') d.sumatifAkhir = num;
-      const kalk = hitungNilaiAkhirFleksibel(d, cfg);
-      d.nilai = kalk.nilaiAkhir;
+      d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+      terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
       s.nilaiMapel[mapelAktif] = d;
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
@@ -2481,6 +2488,8 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       if (!confirm(`Reset seluruh nilai ${s.nama} pada mata pelajaran "${mapelAktif}" menjadi 0?`)) return;
+      nilaiBelumDisimpan = true;
+      if (!s.nilaiMapel) s.nilaiMapel = {};
       s.nilaiMapel[mapelAktif] = {
         nilai: 0,
         formatif: Array(cfg.jumlahFormatif).fill(0),
@@ -2501,7 +2510,9 @@
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) return;
       if (!confirm(`Reset seluruh nilai ${siswaList.length} siswa kelas ${selectedKelas} untuk mata pelajaran "${mapelAktif}" menjadi 0?`)) return;
+      nilaiBelumDisimpan = true;
       siswaList.forEach(s => {
+        if (!s.nilaiMapel) s.nilaiMapel = {};
         s.nilaiMapel[mapelAktif] = {
           nilai: 0,
           formatif: Array(cfg.jumlahFormatif).fill(0),
@@ -2535,7 +2546,7 @@
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const siswaList = getFilteredSiswa();
       const items = siswaList.map(s => {
-        const m = s.nilaiMapel[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" };
+        const m = s.nilaiMapel?.[mapelAktif] || { nilai: 0, tercapai: [], perluBimbingan: [], deskripsi: "" };
         return {
           nis: s.nis,
           mapel: mapelAktif,
@@ -2555,6 +2566,7 @@
       setSyncBadge('loading', 'Menyimpan Nilai...');
       try {
         const res = await callGasPost({ action: "saveNilai", items });
+        if (res?.status !== 'ok') throw new Error(res?.message || 'Server belum mengonfirmasi penyimpanan nilai.');
         nilaiBelumDisimpan = false;
         setSyncBadge('online', 'Nilai Tersimpan');
         alert(res.message || "Berhasil menyimpan nilai!");
@@ -2952,6 +2964,7 @@
       const tKey = getActiveTeacherKey();
       const kKey = String(kelas || '').trim().toUpperCase();
       const cfg = getPenilaianConfig(kelas, mapel, tKey);
+      const jumlahTpLama = cfg.jumlahTp;
       const tpSebelumnya = tpLamaOverride || tpTeksScope(tKey, mapel, kKey);
       cfg.jumlahTp = Math.max(1, arr.length);
       savePenilaianConfigLocal();
@@ -2973,6 +2986,7 @@
       syncTpScopeToSheets(tKey, kKey, mapel, arr.map(x => x.teks));
       // Otomatis ikut ke kelas sejenjang (mis. VII A -> VII B) yang TP-nya masih kosong / masih sama dengan TP lama
       if (tpSamakanAktif()) terapkanTpKeKelasSejenjang(kelas, mapel, tKey, arr.map(x => x.teks), tpSebelumnya, false);
+      if (currentTab === 'input-nilai') perbaruiPenilaianKelas(kelas, mapel, cfg, jumlahTpLama !== cfg.jumlahTp);
     }
 
     function editTeksTPScope(idx, teksBaru) {
@@ -3453,7 +3467,7 @@
       const st = getStrukturKurikulumSmp(s.kelas);
       const daftar = [...st.wajib, ...st.pilihan, ...st.muatanLokal];
       let total = 0, jml = 0;
-      daftar.forEach(m => { const n = Number((s.nilaiMapel[m] || {}).nilai); if (Number.isFinite(n) && n > 0) { total += n; jml++; } });
+      daftar.forEach(m => { const n = nilaiAkhirTerisi(s.nilaiMapel?.[m]); if (n !== null) { total += n; jml++; } });
       return { total, jml, rata: jml ? total / jml : 0 };
     }
     function hitungPeringkatKelas(s) {
@@ -3471,7 +3485,7 @@
       siswa.forEach(x => ensureSiswaDefaults(x));
       const st = getStrukturKurikulumSmp(kelas);
       const semua = [...st.wajib, ...st.pilihan, ...st.muatanLokal, ...st.layanan];
-      const nilaiNum = (x, m) => { const n = Number((x.nilaiMapel[m] || {}).nilai); return Number.isFinite(n) && n > 0 ? n : null; };
+      const nilaiNum = (x, m) => nilaiAkhirTerisi(x.nilaiMapel?.[m]);
       // hanya kolom mapel yang sudah ada nilainya di kelas ini
       const mapel = semua.filter(m => siswa.some(x => nilaiNum(x, m) !== null));
       const baris = siswa.map(x => {
@@ -3523,11 +3537,20 @@
               </div>
               <div class="text-xs text-slate-600 pb-1.5">${t.jumlahSiswa} siswa, ${t.n} sudah bernilai, ${t.mapel.length} mapel terisi</div>
             </div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <button onclick="segarkanManual && segarkanManual()" class="px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold">Muat Ulang Nilai</button>
               <button onclick="unduhLegerExcel()" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold">Unduh Excel</button>
               <button onclick="cetakLeger()" class="px-3 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold">Cetak</button>
             </div>
+          </div>
+          <div class="px-4 py-3 border-b flex flex-wrap items-end gap-2">
+            <div>
+              <label for="leger-mapel" class="block text-[11px] font-bold text-slate-500">Mata pelajaran untuk unduhan</label>
+              <select id="leger-mapel" class="max-w-full px-3 py-1.5 border rounded-lg text-sm bg-white">
+                ${getMapelForContext(selectedKelas).map(m => `<option value="${m}">${m}</option>`).join('')}
+              </select>
+            </div>
+            <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold">Unduh Nilai Akhir Mapel</button>
           </div>
           <div class="p-4 overflow-x-auto">
             ${t.jumlahSiswa ? t.html : '<p class="text-sm text-slate-500">Belum ada siswa di kelas ini.</p>'}
@@ -3547,6 +3570,32 @@
       ws['!cols'] = [{ wch: 5 }, { wch: 10 }, { wch: 32 }, ...mapel.map(() => ({ wch: 14 })), { wch: 9 }, { wch: 10 }, { wch: 13 }];
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Leger');
       XLSX.writeFile(wb, `Leger_${String(selectedKelas).replace(/\s+/g, '_')}.xlsx`);
+    }
+    function unduhNilaiAkhirMapel() {
+      const dariLeger = currentTab === 'leger';
+      if (!(dariLeger ? bolehMenu('leger') && bolehKelasWalas(selectedKelas)
+        : currentTab === 'input-nilai' && bolehMenu('input-nilai'))) return;
+      const mapel = dariLeger ? document.getElementById('leger-mapel')?.value : selectedMapel;
+      if (!getDaftarKelas().includes(selectedKelas) || !getMapelForContext(selectedKelas).includes(mapel)) return;
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Periksa koneksi internet.'); return; }
+      const siswa = db.siswa.filter(s => s.kelas === selectedKelas)
+        .sort((a, b) => String(a.nama).localeCompare(String(b.nama), 'id'));
+      const si = getSemesterInfo();
+      const rows = [
+        ['LEGER NILAI AKHIR PER MATA PELAJARAN'],
+        ['Mata Pelajaran', mapel],
+        ['Kelas', selectedKelas],
+        ['Semester', `${si.semester} ${si.tahun}`]
+      ];
+      if (nilaiBelumDisimpan) rows.push(['Catatan', 'Ada perubahan nilai yang belum disimpan di aplikasi.']);
+      rows.push([], ['No', 'NIS', 'Nama Siswa', 'Nilai Akhir']);
+      siswa.forEach((s, i) => rows.push([i + 1, nisTampil(s.nis), s.nama, nilaiAkhirTerisi(s.nilaiMapel?.[mapel]) ?? '']));
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 36 }, { wch: 14 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Nilai Akhir');
+      const namaFile = `Leger_${selectedKelas}_${mapel}`.replace(/[^a-z0-9]+/gi, '_');
+      XLSX.writeFile(wb, `${namaFile}.xlsx`);
     }
     function cetakLeger() {
       if (!bolehMenu('leger') || !bolehKelasWalas(selectedKelas)) { alert('Akses kelas ditolak.'); return; }
@@ -3606,7 +3655,7 @@
           <tr>
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
             <td class="border border-black px-2 py-1.5">${labelMapelCetak(mapel, s)}</td>
-            <td class="border border-black px-2 py-1.5 text-center font-bold">${data.nilai}</td>
+            <td class="border border-black px-2 py-1.5 text-center font-bold">${nilaiAkhirTerisi(data) ?? '-'}</td>
             <td class="border border-black px-2 py-1.5 text-justify text-xs leading-relaxed">${data.deskripsi || "-"}</td>
           </tr>
         `;
