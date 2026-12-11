@@ -20,17 +20,17 @@ function ambilFungsi(nama) {
 
 const sumber = [
   "idAkunPenilaian", "indeksKodeTp", "susunDeskripsiTp", "terapkanKetercapaianOtomatis",
+  "kunciGuruTp", "usernameGuruTp", "tpMilikAkun",
   "siapkanIdPenilaianGuruTp", "guruPenilaiTerakhir", "tpBerlakuUntukRapor", "deskripsiRapor"
 ].map(ambilFungsi).join("\n");
 
-function konteks({ tpList, siswa = [] }) {
+function konteks({ tpList, siswa = [], users = [] }) {
   const ctx = {
-    db: { tpList, siswa },
+    db: { tpList, siswa, users },
     crypto: globalThis.crypto,
     TextEncoder,
     periodePenilaian: () => "2026/2027 Ganjil",
-    refreshCurrentRaporPreview: () => {},
-    document: { getElementById: () => null }
+    nilaiSebelumDraf: new WeakMap()
   };
   vm.createContext(ctx);
   vm.runInContext(`const idPenilaianGuruTp = new Map();\n${sumber}\nthis.idPenilaianGuruTp = idPenilaianGuruTp;`, ctx);
@@ -80,8 +80,7 @@ const siswa = (n) => ({ nis: "S1", kelas: "VIII A", nilaiMapel: { IPS: n } });
   });
   // Sebelum id guru dihitung, guru belum bisa dipastikan: tetap teks tersimpan.
   assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), deskripsiLama);
-  ctx.siapkanIdPenilaianGuruTp();
-  await new Promise(r => setTimeout(r, 50));
+  await ctx.siapkanIdPenilaianGuruTp();
   assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), harapan);
 }
 
@@ -112,7 +111,10 @@ const siswa = (n) => ({ nis: "S1", kelas: "VIII A", nilaiMapel: { IPS: n } });
 // 7. Akun tanpa TP sendiri (mis. wali kelas membuka IPA) melihat TP guru mapel kelas itu,
 //    bukan TP referensi bawaan, dan mengedit salinannya tidak mengubah TP guru mapel.
 {
-  const ctx = konteks({ tpList: scope("guru.ipa", "IX A", tpLama) });
+  const ctx = konteks({ tpList: [
+    ...scope("guru.ipa", "IX A", tpLama),
+    ...scope(undefined, "IX A", tpBaru)
+  ] });
   vm.runInContext(`
     const currentUser = { username: "wali.ix" };
     const getActiveTeacherKey = () => "wali.ix";
@@ -129,7 +131,50 @@ const siswa = (n) => ({ nis: "S1", kelas: "VIII A", nilaiMapel: { IPS: n } });
   assert.deepEqual([...ctx.getTpListForScope("IX B", "IPS").map(t => t.teks)], ["referensi 1", "referensi 2", "referensi 3"]);
 }
 
-// 8. Tabel nilai cetak rapor memakai deskripsiRapor.
+// 8. Nama pada TP lama ditautkan ke username yang dipakai saat menyimpan nilai.
+{
+  const ctx0 = konteks({ tpList: [] });
+  const idGuru = await ctx0.idAkunPenilaian("guru.inggris");
+  const data = nilai({ nilai: 55, tercapai: ["TP1", "TP2"], perluBimbingan: [], pengaturanGuru: {
+    [`${idGuru}/2026/2027 Ganjil`]: { disimpanPada: 100 }
+  } });
+  const s = { kelas: "VIII A", nilaiMapel: { "Bahasa Inggris": data } };
+  const objectives = ["memahami teks eksposisi", "menangkap informasi penting"];
+  const ctx = konteks({
+    tpList: [
+      ...scope("Guru Simulasi", "VIII A", objectives),
+      ...scope("akun-lain", "VIII A", ["TP lain 1", "TP lain 2"]),
+      ...scope(undefined, "VIII A", ["TP global 1", "TP global 2"])
+    ].map(tp => ({ ...tp, mapel: "Bahasa Inggris" })),
+    siswa: [s],
+    users: [{ nama: "Guru Simulasi", username: "guru.inggris" }]
+  });
+  await ctx.siapkanIdPenilaianGuruTp();
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data),
+    "Menunjukkan penguasaan yang baik dalam memahami teks eksposisi, menangkap informasi penting.");
+  assert.deepEqual([...ctx.tpMilikAkun("VIII A", "Bahasa Inggris", "guru.inggris").map(tp => tp.teks)], objectives);
+  assert.equal(data.nilai, 55);
+  ctx.nilaiSebelumDraf.set(s, new Map([["Bahasa Inggris", {}]]));
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data), deskripsiLama);
+  ctx.nilaiSebelumDraf.delete(s);
+  ctx.db.users.push({ nama: "Guru Simulasi", username: "orang.lain" });
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data), deskripsiLama);
+  ctx.db.tpList = ctx.db.tpList.filter(tp => tp.teacherKey === "akun-lain");
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data), deskripsiLama);
+}
+
+// 9. Layar guru dan tabel cetak memakai pembentuk deskripsi yang sama.
 assert.match(ambilFungsi("buildSingleRaporHtml"), /\$\{deskripsiRapor\(s, mapel, data\) \|\| "-"\}/);
+assert.match(ambilFungsi("renderInputNilai"), /deskripsiRapor\(s, mapelAktif, sumber\)/);
+
+// 10. Data lama tanpa kode TP bisa dipulihkan dari komponen lengkap dan KKM tersimpan.
+{
+  const s = siswa(nilai({ tercapai: [], perluBimbingan: [], sumatifLingkup: [65, 60, 65], kktp: 65 }));
+  const ctx = konteks({ tpList: scope("guru.ips", "VIII A", tpBaru), siswa: [s] });
+  assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), harapan);
+  assert.deepEqual(s.nilaiMapel.IPS.tercapai, []);
+  delete s.nilaiMapel.IPS.kktp;
+  assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), deskripsiLama);
+}
 
 console.log("deskripsi-rapor: semua uji lulus");
