@@ -1968,8 +1968,13 @@
       // 3. Fallback ke TP global mapel (dari Google Sheets / bawaan) jika guru belum membuat TP khusus
       if (!scoped.length) {
         const globalTp = db.tpList.filter(tp => tp.mapel === mapel && !tp.teacherKey);
+        // 3b. Akun ini tidak punya TP sendiri (mis. wali kelas membuka mapel lain): tampilkan salinan TP guru
+        // mapel kelas ini, sama dengan yang dipakai cetak rapor, bukan TP referensi bawaan.
+        const tpGuruMapel = globalTp.length ? null : tpBerlakuUntukRapor(kKey, mapel);
         if (globalTp.length) {
           scoped = globalTp;
+        } else if (tpGuruMapel && tpGuruMapel.length) {
+          scoped = tpGuruMapel.map(tp => ({ ...tp, teacherKey: tKey, kelas: kKey }));
         } else {
           const ref = getReferensiMapel(mapel, kelas);
           scoped = (ref.atpTp || []).map((teks, i) => ({
@@ -2252,6 +2257,7 @@
     }
 
     function renderInputNilai(container) {
+      siapkanIdPenilaianGuruTp();
       const daftarKelas = getDaftarKelas();
       if (selectedKelas === 'ALL' && daftarKelas.length > 0) selectedKelas = daftarKelas[0];
       const siswaList = getFilteredSiswa();
