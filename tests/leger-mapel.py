@@ -153,6 +153,33 @@ def main():
         })
         page.wait_for_function("db.siswa[1].nilaiMapel.Matematika.nilai === 50")
         assert page.evaluate("db.siswa[0].nilaiMapel.Matematika.nilai") == 80
+        page.evaluate("""async () => {
+          db.users = [{nama: 'Guru Bahasa Simulasi', username: 'guru-inggris'}];
+          const id = await idAkunPenilaian('guru-inggris');
+          db.tpList = [
+            {mapel:'Bahasa Inggris', id:'TP1', kelas:'VIII A', teacherKey:'Guru Bahasa Simulasi',
+             teks:'menyampaikan pendapat dalam teks eksposisi'},
+            {mapel:'Bahasa Inggris', id:'TP1', kelas:'VIII A', teacherKey:'guru-lain',
+             teks:'topik dari akun lain'},
+            {mapel:'Bahasa Inggris', id:'TP1', teks:'topik referensi global'}
+          ];
+          db.siswa[0].nilaiMapel['Bahasa Inggris'] = {
+            nilai:55, tercapai:['TP1'], perluBimbingan:[], deskripsi:'Teks lama.',
+            pengaturanGuru:{[id + '/' + periodePenilaian()]: {disimpanPada:100}}
+          };
+          await siapkanIdPenilaianGuruTp();
+          selectedMapel = 'Bahasa Inggris';
+          navigate('input-nilai');
+        }""")
+        kalimat = "Menunjukkan penguasaan yang baik dalam menyampaikan pendapat dalam teks eksposisi."
+        expect(page.get_by_text(kalimat, exact=True)).to_be_visible()
+        expect(page.get_by_text("Teks lama.", exact=True)).to_have_count(0)
+        page.locator("#nav-cetak-rapor").click()
+        baris_inggris = page.locator("#print-area .rapor-nilai tbody tr").filter(has_text="Bahasa Inggris")
+        expect(baris_inggris.locator("td").nth(2)).to_have_text("55")
+        expect(baris_inggris).to_contain_text(kalimat)
+        assert page.evaluate("db.siswa[0].nilaiMapel['Bahasa Inggris'].deskripsi") == "Teks lama."
+        assert len(writes) == 2
         assert not errors, errors
         browser.close()
     print("OK: nilai tersimpan, unduh guru dan wali, rapor, izin kelas, edit, konfirmasi server dan impor")
