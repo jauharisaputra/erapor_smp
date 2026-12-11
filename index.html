@@ -2121,15 +2121,26 @@
       dataNilai.perluBimbingan = perluBimbingan;
       dataNilai.kktp = kkm;
 
-      const labelTercapai = tercapai.map(code => {
-        const idx = parseInt(code.replace('TP', ''), 10) - 1;
-        return tpAktif[idx] ? tpAktif[idx].teks : code;
-      });
-      const labelBimbingan = perluBimbingan.map(code => {
-        const idx = parseInt(code.replace('TP', ''), 10) - 1;
-        return tpAktif[idx] ? tpAktif[idx].teks : code;
-      });
+      const teks = susunDeskripsiTp(tercapai, perluBimbingan, tpAktif);
+      dataNilai.deskripsi = teks || `Capaian kompetensi pada nilai akhir ${na} (KKM ${kkm}).`;
 
+      return { tpAktif, tercapai, perluBimbingan, kkm };
+    }
+
+    // Indeks TP dari kode "TP1", "TP2", ... (berbasis 0), atau -1 jika bukan kode TP.
+    function indeksKodeTp(code) {
+      const cocok = /^TP(\d+)$/i.exec(String(code ?? '').trim());
+      return cocok ? parseInt(cocok[1], 10) - 1 : -1;
+    }
+
+    // Kalimat deskripsi capaian dari kode TP tercapai/bimbingan dan daftar TP yang berlaku.
+    function susunDeskripsiTp(tercapai, perluBimbingan, tpAktif) {
+      const label = code => {
+        const tp = tpAktif[indeksKodeTp(code)];
+        return tp ? tp.teks : code;
+      };
+      const labelTercapai = (tercapai || []).map(label);
+      const labelBimbingan = (perluBimbingan || []).map(label);
       let teks = "";
       if (labelTercapai.length) {
         teks += `Menunjukkan penguasaan yang baik dalam ${labelTercapai.join(", ")}.`;
@@ -2137,9 +2148,83 @@
       if (labelBimbingan.length) {
         teks += `${teks ? " " : ""}Perlu pendampingan lebih lanjut dalam ${labelBimbingan.join(", ")}.`;
       }
-      dataNilai.deskripsi = teks || `Capaian kompetensi pada nilai akhir ${na} (KKM ${kkm}).`;
+      return teks;
+    }
 
-      return { tpAktif, tercapai, perluBimbingan, kkm };
+    // ---- Deskripsi rapor dari TP yang berlaku saat dicetak ----
+    // Deskripsi di baris nilai Sheets baru berubah saat guru menekan Simpan Nilai, sehingga
+    // TP yang diedit sesudahnya tidak ikut tercetak. Saat mencetak, deskripsi disusun ulang
+    // dari status tercapai/bimbingan siswa dan TP guru mapel untuk kelas itu.
+    const idPenilaianGuruTp = new Map();
+
+    function siapkanIdPenilaianGuruTp() {
+      const baru = [...new Set(db.tpList
+        .map(tp => String(tp.teacherKey || '').trim().toLowerCase())
+        .filter(k => k && !idPenilaianGuruTp.has(k)))];
+      if (!baru.length) return;
+      baru.forEach(k => idPenilaianGuruTp.set(k, null));
+      Promise.all(baru.map(k => idAkunPenilaian(k)
+        .then(id => { if (id) idPenilaianGuruTp.set(k, id); })
+        .catch(() => {})))
+        .then(() => {
+          const area = document.getElementById('print-area');
+          if (area && !area.innerHTML.includes('Paket Rapor #')) refreshCurrentRaporPreview();
+        });
+    }
+
+    // Guru (teacherKey) yang terakhir menyimpan nilai mapel ini di kelas tersebut.
+    function guruPenilaiTerakhir(kKey, mapel, kandidat) {
+      const periode = periodePenilaian();
+      const data = db.siswa
+        .filter(s => String(s.kelas || '').trim().toUpperCase() === kKey)
+        .map(s => s.nilaiMapel?.[mapel])
+        .filter(Boolean);
+      let pilihan = null;
+      let waktu = -Infinity;
+      kandidat.forEach(k => {
+        const id = idPenilaianGuruTp.get(k);
+        if (!id) return;
+        data.forEach(n => {
+          const t = n.pengaturanGuru?.[`${id}/${periode}`]?.disimpanPada;
+          if (Number.isFinite(t) && t > waktu) { waktu = t; pilihan = k; }
+        });
+      });
+      return pilihan;
+    }
+
+    // Daftar TP yang berlaku untuk kelas+mapel, dengan urutan yang sama seperti getTpListForScope.
+    // null jika guru mapelnya tidak bisa dipastikan.
+    function tpBerlakuUntukRapor(kelas, mapel) {
+      const kKey = String(kelas || '').trim().toUpperCase();
+      const kelompokkan = cocok => {
+        const grup = new Map();
+        db.tpList.filter(tp => tp.mapel === mapel && tp.teacherKey && cocok(tp)).forEach(tp => {
+          const k = String(tp.teacherKey).trim().toLowerCase();
+          if (!grup.has(k)) grup.set(k, []);
+          grup.get(k).push(tp);
+        });
+        return grup;
+      };
+      let grup = kelompokkan(tp => String(tp.kelas || '').trim().toUpperCase() === kKey);
+      if (!grup.size) grup = kelompokkan(tp => !tp.kelas);
+      if (grup.size === 1) return [...grup.values()][0];
+      if (grup.size > 1) {
+        const guru = guruPenilaiTerakhir(kKey, mapel, [...grup.keys()]);
+        return guru ? grup.get(guru) : null;
+      }
+      const globalTp = db.tpList.filter(tp => tp.mapel === mapel && !tp.teacherKey);
+      return globalTp.length ? globalTp : null;
+    }
+
+    function deskripsiRapor(siswa, mapel, data) {
+      const tersimpan = data?.deskripsi || "";
+      const tercapai = Array.isArray(data?.tercapai) ? data.tercapai : [];
+      const bimbingan = Array.isArray(data?.perluBimbingan) ? data.perluBimbingan : [];
+      const kode = [...tercapai, ...bimbingan];
+      if (!kode.length) return tersimpan;
+      const tp = tpBerlakuUntukRapor(siswa?.kelas, mapel);
+      if (!tp || !kode.every(c => String(tp[indeksKodeTp(c)]?.teks || '').trim())) return tersimpan;
+      return susunDeskripsiTp(tercapai, bimbingan, tp) || tersimpan;
     }
 
     function perbaruiPenilaianKelas(kelas, mapel, cfg, hitungUlang) {
@@ -3823,7 +3908,7 @@
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
             <td class="border border-black px-2 py-1.5">${labelMapelCetak(mapel, s)}</td>
             <td class="border border-black px-2 py-1.5 text-center font-bold">${nilaiAkhirTerisi(data) ?? '-'}</td>
-            <td class="border border-black px-2 py-1.5 text-justify text-xs leading-relaxed">${data.deskripsi || "-"}</td>
+            <td class="border border-black px-2 py-1.5 text-justify text-xs leading-relaxed">${deskripsiRapor(s, mapel, data) || "-"}</td>
           </tr>
         `;
       }).join('');
@@ -4052,6 +4137,7 @@
     }
 
     function renderCetakRapor(container) {
+      siapkanIdPenilaianGuruTp();
       const daftarKelas = siapkanKelasWalas(container, 'cetak-rapor');
       if (!daftarKelas) return;
       if (selectedKelas === 'ALL' && daftarKelas.length > 0) selectedKelas = daftarKelas[0];
