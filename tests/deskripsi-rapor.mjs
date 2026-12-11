@@ -109,7 +109,27 @@ const siswa = (n) => ({ nis: "S1", kelas: "VIII A", nilaiMapel: { IPS: n } });
   assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), harapan);
 }
 
-// 7. Tabel nilai cetak rapor memakai deskripsiRapor.
+// 7. Akun tanpa TP sendiri (mis. wali kelas membuka IPA) melihat TP guru mapel kelas itu,
+//    bukan TP referensi bawaan, dan mengedit salinannya tidak mengubah TP guru mapel.
+{
+  const ctx = konteks({ tpList: scope("guru.ipa", "IX A", tpLama) });
+  vm.runInContext(`
+    const currentUser = { username: "wali.ix" };
+    const getActiveTeacherKey = () => "wali.ix";
+    const getPenilaianConfig = () => ({ jumlahTp: 3 });
+    const tpSamakanAktif = () => false;
+    const kelasSejenjangLain = () => [];
+    const getReferensiMapel = () => ({ atpTp: ["referensi 1", "referensi 2", "referensi 3"] });
+    ${ambilFungsi("getTpListForScope")}
+    this.getTpListForScope = getTpListForScope;`, ctx);
+  const tp = ctx.getTpListForScope("IX A", "IPS");
+  assert.deepEqual([...tp.map(t => t.teks)], tpLama);
+  tp[0].teks = "diubah";
+  assert.equal(ctx.db.tpList[0].teks, tpLama[0]);
+  assert.deepEqual([...ctx.getTpListForScope("IX B", "IPS").map(t => t.teks)], ["referensi 1", "referensi 2", "referensi 3"]);
+}
+
+// 8. Tabel nilai cetak rapor memakai deskripsiRapor.
 assert.match(ambilFungsi("buildSingleRaporHtml"), /\$\{deskripsiRapor\(s, mapel, data\) \|\| "-"\}/);
 
 console.log("deskripsi-rapor: semua uji lulus");
