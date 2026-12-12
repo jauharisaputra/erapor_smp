@@ -1776,6 +1776,9 @@
 
     function getPenilaianConfig(kelas, mapel) {
       const scope = getScopeKey(kelas, mapel);
+      // Akun lain (mis. wali kelas) melihat pengaturan guru mapel yang terakhir menyimpan nilai ini.
+      const guruLain = hanyaLihatPenilaian(kelas, mapel);
+      if (guruLain) return { ...guruLain.config };
       const kodeKelas = String(kelas).trim().toUpperCase();
       const data = db.siswa.filter(s => String(s.kelas).trim().toUpperCase() === kodeKelas)
         .map(s => nilaiTanpaDraf(s)?.[mapel]).filter(Boolean);
@@ -1859,6 +1862,7 @@
     }
 
     function updatePenilaianConfigField(field, rawValue) {
+      if (tolakJikaHanyaLihat()) return;
       const cfg = getPenilaianConfig(selectedKelas, selectedMapel);
       cfg.revisi = Math.max(Date.now(), (cfg.revisi || 0) + 1);
       if (field === 'useBobot' || field === 'pakaiSumatifAkhir') {
@@ -1936,12 +1940,13 @@
       const kKey = String(kelas || selectedKelas || '').trim().toUpperCase();
       const cfg = getPenilaianConfig(kelas, mapel);
 
-      let scoped = tpMilikAkun(kKey, mapel, tKey);
+      const guruLain = tKey === getActiveTeacherKey() ? hanyaLihatPenilaian(kKey, mapel) : null;
+      let scoped = guruLain ? (guruLain.tp || []) : tpMilikAkun(kKey, mapel, tKey);
 
       // Utamakan TP mapel di kelas ini sebelum menampilkan TP kelas lain atau referensi.
-      if (!scoped.length) scoped = tpBerlakuUntukRapor(kKey, mapel, false) || [];
-      if (!scoped.length) scoped = tpMilikAkun('', mapel, tKey);
-      if (!scoped.length && !cfg.revisi && currentUser && tKey === getActiveTeacherKey() && tpSamakanAktif()) {
+      if (!scoped.length && !guruLain) scoped = tpBerlakuUntukRapor(kKey, mapel, false) || [];
+      if (!scoped.length && !guruLain) scoped = tpMilikAkun('', mapel, tKey);
+      if (!scoped.length && !guruLain && !cfg.revisi && currentUser && tKey === getActiveTeacherKey() && tpSamakanAktif()) {
         for (const sib of kelasSejenjangLain(kKey)) {
           scoped = tpMilikAkun(String(sib).trim().toUpperCase(), mapel, tKey);
           if (scoped.length) break;
@@ -1949,7 +1954,7 @@
       }
 
       if (!scoped.length) {
-        scoped = tpBerlakuUntukRapor(kKey, mapel) || (getReferensiMapel(mapel, kelas).atpTp || [])
+        scoped = (!guruLain && tpBerlakuUntukRapor(kKey, mapel)) || (getReferensiMapel(mapel, kelas).atpTp || [])
           .map((teks, i) => ({ id: `TP${i + 1}`, mapel, teks }));
       }
 
@@ -2170,10 +2175,12 @@
       }));
     }
 
-    // Guru (teacherKey) yang terakhir menyimpan nilai mapel ini di kelas tersebut.
-    function guruPenilaiTerakhir(kKey, mapel, kandidat) {
+    // Akun yang terakhir menyimpan nilai mapel ini di kelas tersebut pada periode aktif.
+    // undefined: belum ada yang menyimpan dengan pengaturan; null: tidak bisa dipastikan.
+    function pemilikPenilaian(kelas, mapel) {
+      const kKey = String(kelas || '').trim().toUpperCase();
       const akhiran = `/${periodePenilaian()}`;
-      const pemilik = new Set();
+      const pemilik = new Map();
       let waktu = -Infinity;
       for (const s of db.siswa) {
         if (String(s.kelas || '').trim().toUpperCase() !== kKey) continue;
@@ -2181,12 +2188,22 @@
           const t = cfg?.disimpanPada;
           if (!k.endsWith(akhiran) || !Number.isFinite(t) || t < waktu) continue;
           if (t > waktu) { waktu = t; pemilik.clear(); }
-          pemilik.add(k.slice(0, -akhiran.length));
+          const id = k.slice(0, -akhiran.length);
+          const lama = pemilik.get(id);
+          if (!lama || (cfg.revisi || 0) > (lama.revisi || 0)) pemilik.set(id, cfg);
         }
       }
       if (!pemilik.size) return undefined;
       if (pemilik.size !== 1) return null;
-      const [id] = pemilik;
+      const [[id, pengaturan]] = pemilik;
+      return { id, pengaturan };
+    }
+
+    // Guru (teacherKey) yang terakhir menyimpan nilai mapel ini di kelas tersebut.
+    function guruPenilaiTerakhir(kKey, mapel, kandidat) {
+      const pemilik = pemilikPenilaian(kKey, mapel);
+      if (!pemilik) return pemilik;
+      const { id } = pemilik;
       const cocok = kandidat.filter(k => idPenilaianGuruTp.get(usernameGuruTp(k)) === id);
       return cocok.length === 1 ? cocok[0] : null;
     }
@@ -2210,12 +2227,121 @@
         const kandidat = [...grup.keys()];
         const guru = guruPenilaiTerakhir(kKey, mapel, kandidat);
         if (guru) return grup.get(guru);
-        return guru === undefined && kandidat.length === 1 && usernameGuruTp(kandidat[0]) ? grup.get(kandidat[0]) : null;
+        if (guru === undefined && kandidat.length === 1 && usernameGuruTp(kandidat[0])) return grup.get(kandidat[0]);
+        // Belum pasti (mis. data lama tanpa penanda guru): pilih TP yang menyusun deskripsi tersimpan di kelas ini.
+        const dariDeskripsi = guruDariDeskripsi(kKey, mapel, grup);
+        return dariDeskripsi ? grup.get(dariDeskripsi) : null;
       }
       if (!pakaiCadangan) return null;
       const globalTp = db.tpList.filter(tp => tp.mapel === mapel && !tp.teacherKey &&
         (!tp.kelas || String(tp.kelas).trim().toUpperCase() === kKey));
       return globalTp.length ? globalTp : null;
+    }
+
+    function samakanTeks(teks) {
+      return String(teks || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    // Guru yang TP-nya menyusun deskripsi tersimpan paling banyak di kelas ini (null jika tidak ada atau seri).
+    function guruDariDeskripsi(kKey, mapel, grup) {
+      const skor = new Map();
+      for (const s of db.siswa) {
+        if (String(s.kelas || '').trim().toUpperCase() !== kKey) continue;
+        const data = s.nilaiMapel?.[mapel];
+        const tersimpan = samakanTeks(data?.deskripsi);
+        const tercapai = Array.isArray(data?.tercapai) ? data.tercapai : [];
+        const bimbingan = Array.isArray(data?.perluBimbingan) ? data.perluBimbingan : [];
+        if (!tersimpan || !(tercapai.length + bimbingan.length)) continue;
+        for (const [guru, tp] of grup) {
+          const kode = [...tercapai, ...bimbingan];
+          if (!kode.every(c => String(tp[indeksKodeTp(c)]?.teks || '').trim())) continue;
+          if (samakanTeks(susunDeskripsiTp(tercapai, bimbingan, tp)) === tersimpan) skor.set(guru, (skor.get(guru) || 0) + 1);
+        }
+      }
+      const urut = [...skor].sort((a, b) => b[1] - a[1]);
+      if (!urut.length || (urut[1] && urut[1][1] === urut[0][1])) return null;
+      return urut[0][0];
+    }
+
+    function namaAkunGuru({ id, teacherKey } = {}) {
+      const users = db.users || [];
+      const akun = id
+        ? users.find(u => idPenilaianGuruTp.get(kunciGuruTp(u.username)) === id)
+        : users.find(u => kunciGuruTp(u.username) === usernameGuruTp(teacherKey));
+      return akun?.nama || (teacherKey ? String(teacherKey) : 'guru mapel lain');
+    }
+
+    // TP dan pengaturan guru mapel ketika akun yang login bukan guru yang terakhir menyimpan nilai
+    // kelas+mapel ini (mis. wali kelas membuka mapel guru lain). null jika akun ini guru mapelnya.
+    function penilaianGuruLain(kelas, mapel) {
+      if (typeof currentUser === 'undefined' || !currentUser) return null;
+      const kKey = String(kelas || '').trim().toUpperCase();
+      const pemilik = pemilikPenilaian(kKey, mapel);
+      if (pemilik === null || !currentUser.idPenilaian) return null;
+      if (pemilik) {
+        if (pemilik.id === currentUser.idPenilaian) return null;
+        const tp = tpBerlakuUntukRapor(kKey, mapel);
+        return {
+          nama: namaAkunGuru({ id: pemilik.id }),
+          config: pemilik.pengaturan.config ? pengaturanValid(pemilik.pengaturan.config) : pengaturanDariNilai(kKey, mapel, tp),
+          tp
+        };
+      }
+      // Data lama tanpa penanda guru: guru mapel dikenali dari TP yang menyusun deskripsi tersimpan.
+      const tp = tpBerlakuUntukRapor(kKey, mapel, false);
+      const pemilikTp = tp?.[0]?.teacherKey;
+      if (!pemilikTp) return null;
+      if (kunciGuruTp(pemilikTp) === getActiveTeacherKey() || usernameGuruTp(pemilikTp) === akunPenilaian()) return null;
+      return { nama: namaAkunGuru({ teacherKey: pemilikTp }), config: pengaturanDariNilai(kKey, mapel, tp), tp };
+    }
+
+    // Pengaturan yang tersirat dari nilai tersimpan bila guru belum menyimpan pengaturannya.
+    function pengaturanDariNilai(kKey, mapel, tp) {
+      const data = db.siswa.filter(s => String(s.kelas || '').trim().toUpperCase() === kKey)
+        .map(s => s.nilaiMapel?.[mapel]).filter(Boolean);
+      const cfg = { ...pengaturanBawaan };
+      const kkm = data.find(v => Number(v.kktp) >= 1 && Number(v.kktp) <= 100)?.kktp;
+      const formatif = data.find(v => Array.isArray(v.formatif))?.formatif;
+      const lingkup = data.find(v => v.sumatifLingkup?.length)?.sumatifLingkup;
+      if (kkm) cfg.kkm = Number(kkm);
+      if (formatif) cfg.jumlahFormatif = Math.min(6, formatif.length);
+      if (tp?.length || lingkup) cfg.jumlahTp = Math.min(8, tp?.length || lingkup.length);
+      return pengaturanValid(cfg);
+    }
+
+    // Akun yang memilih mengubah penilaian guru lain pada sesi ini (per kelas+mapel).
+    const ambilAlihPenilaian = new Set();
+
+    function hanyaLihatPenilaian(kelas, mapel) {
+      if (ambilAlihPenilaian.has(getScopeKey(kelas, mapel))) return null;
+      return penilaianGuruLain(kelas, mapel);
+    }
+
+    function tolakJikaHanyaLihat() {
+      const lain = hanyaLihatPenilaian(selectedKelas, selectedMapel || SEMUA_MAPEL[0]);
+      if (!lain) return false;
+      alert(`Nilai ini dikelola oleh ${lain.nama}. Tekan "Ubah sebagai guru mapel" jika Anda memang perlu mengubahnya.`);
+      return true;
+    }
+
+    function ambilAlihPenilaianAktif() {
+      const mapel = selectedMapel || SEMUA_MAPEL[0];
+      const kelas = selectedKelas;
+      const lain = penilaianGuruLain(kelas, mapel);
+      if (!lain) return;
+      if (!confirm(`Nilai ${mapel} kelas ${kelas} terakhir disimpan oleh ${lain.nama}.\n\nJika Anda mengubah lalu menyimpan, TP dan pengaturan yang Anda simpan akan dipakai di rapor menggantikan milik beliau. Lanjutkan?`)) return;
+      const tpGuru = getTpListForScope(kelas, mapel).map(t => t.teks);
+      const scope = getScopeKey(kelas, mapel);
+      ambilAlihPenilaian.add(scope);
+      penilaianConfigMap[scope] = { ...lain.config, revisi: Math.max(Date.now(), (penilaianConfigMap[scope]?.revisi || 0) + 1) };
+      const tKey = getActiveTeacherKey();
+      const kKey = String(kelas).trim().toUpperCase();
+      const tpSendiri = tpTeksScope(tKey, mapel, kKey);
+      if (tpSendiri.length !== tpGuru.length || tpSendiri.some((t, i) => t !== tpGuru[i])) tulisTpScope(tKey, kKey, mapel, tpGuru);
+      penilaianConfigMap[scope].jumlahTp = lain.config.jumlahTp;
+      savePenilaianConfigLocal();
+      renderInputNilai(document.getElementById('main-content'));
+      lucide.createIcons();
     }
 
     function deskripsiRapor(siswa, mapel, data) {
@@ -2278,6 +2404,8 @@
       const mapelAktif = selectedMapel;
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
+      const guruLain = hanyaLihatPenilaian(selectedKelas, mapelAktif);
+      const namaPengatur = guruLain ? guruLain.nama : (currentUser ? currentUser.nama : 'Guru');
 
       const kelasOptions = daftarKelas.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('');
       const mapelOptions = mapelTersedia.map(m => `<option value="${m}" ${m === mapelAktif ? 'selected' : ''}>${m}</option>`).join('');
@@ -2443,6 +2571,12 @@
                 <button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${showKonfigPenilaian ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="sliders" class="w-4 h-4"></i> Atur KKM, Bobot % &amp; Jumlah TP
                 </button>
+                ${guruLain ? `
+                <button onclick="ambilAlihPenilaianAktif()" class="px-3.5 py-2 bg-white border border-amber-400 text-amber-800 rounded-lg text-xs font-semibold flex items-center gap-1.5">
+                  <i data-lucide="pencil" class="w-4 h-4"></i> Ubah sebagai guru mapel
+                </button>
+                <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
+                ` : `
                 <button onclick="openModalTP()" class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="list-plus" class="w-4 h-4"></i> Edit Redaksi TP (${tpAktif.length} TP)
                 </button>
@@ -2453,8 +2587,14 @@
                 <button onclick="simpanNilaiKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai &amp; Pengaturan
                 </button>
+                `}
               </div>
             </div>
+            ${guruLain ? `
+            <div class="mx-4 mb-3 p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900">
+              Nilai ${mapelAktif} kelas ${selectedKelas} dikelola oleh <b>${guruLain.nama}</b>. TP dan pengaturan di bawah ini milik beliau dan sama dengan yang dipakai di rapor. Halaman ini hanya untuk dilihat.
+            </div>
+            ` : `
             <p class="px-4 pb-3 text-xs text-slate-600">Draf tersimpan di perangkat ini. Untuk membukanya di perangkat lain, simpan nilai dan pengaturan ke Google Sheets.</p>
             <div class="mx-4 mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-[220px]">
@@ -2467,12 +2607,14 @@
                 <input id="nilai-excel-input" type="file" accept=".xlsx,.xls" class="hidden" onchange="handleImportNilaiExcel(event)">
               </div>
             </div>
+            `}
 
             ${showKonfigPenilaian ? `
+            <fieldset ${guruLain ? 'disabled' : ''} class="min-w-0 border-0 p-0 m-0">
             <div class="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
-                  <i data-lucide="settings-2" class="w-4 h-4 text-indigo-700"></i> Pengaturan Penilaian Khusus: ${currentUser ? currentUser.nama : 'Guru'} — ${mapelAktif} (${selectedKelas})
+                  <i data-lucide="settings-2" class="w-4 h-4 text-indigo-700"></i> Pengaturan Penilaian Khusus: ${namaPengatur} — ${mapelAktif} (${selectedKelas})
                 </span>
                 <span class="text-[11px] text-indigo-800">Tersimpan terpisah per guru, kelas &amp; mapel (aman jika 1 mapel diampu 2 guru berbeda).</span>
               </div>
@@ -2542,9 +2684,11 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">${tpLegendHtml}</div>
               </div>
             </div>
+            </fieldset>
             ` : ''}
           </div>
 
+          <fieldset ${guruLain ? 'disabled' : ''} class="min-w-0 border-0 p-0 m-0">
           <div class="overflow-x-auto">
             <table class="w-full text-sm text-left">
               <thead class="bg-blue-950 text-white text-xs uppercase">
@@ -2559,6 +2703,7 @@
               <tbody>${rows}</tbody>
             </table>
           </div>
+          </fieldset>
         </div>
       `;
     }
@@ -2608,6 +2753,7 @@
     function handleImportNilaiExcel(event) {
       const file = event.target.files && event.target.files[0];
       if (!file) return;
+      if (tolakJikaHanyaLihat()) { event.target.value = ""; return; }
       if (typeof XLSX === "undefined") { alert("Library Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi."); event.target.value = ""; return; }
       const reader = new FileReader();
       reader.onload = e => {
@@ -2697,6 +2843,7 @@
     }
 
     function updateKomponenAsesmen(nis, jenis, idx, val) {
+      if (tolakJikaHanyaLihat()) return;
       const s = db.siswa.find(x => x.nis === nis);
       if (!s) return;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
@@ -2715,6 +2862,7 @@
     }
 
     function resetNilaiSiswa(nis) {
+      if (tolakJikaHanyaLihat()) return;
       const s = db.siswa.find(x => x.nis === nis);
       if (!s) return;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
@@ -2735,6 +2883,7 @@
     }
 
     function resetNilaiKelasMapel() {
+      if (tolakJikaHanyaLihat()) return;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
       const siswaList = getFilteredSiswa();
@@ -2774,6 +2923,7 @@
 
     async function simpanNilaiKeServer() {
       if (sedangSimpanNilai || !bolehMenu('input-nilai') || !getDaftarKelas().includes(selectedKelas)) return;
+      if (tolakJikaHanyaLihat()) return;
       if (syncSedangJalan) { alert('Tunggu pemuatan nilai selesai, lalu simpan kembali.'); return; }
       const pengguna = currentUser;
       const kelas = selectedKelas;
@@ -3162,6 +3312,7 @@
 
     // Modal CP, ATP & TP (Terisolasi per Guru, Kelas & Mapel)
     function openModalTP() {
+      if (tolakJikaHanyaLihat()) return;
       const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
       const tKey = getActiveTeacherKey();
       const kKey = String(selectedKelas || '').trim().toUpperCase();

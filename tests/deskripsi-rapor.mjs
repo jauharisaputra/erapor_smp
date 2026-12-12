@@ -21,8 +21,11 @@ function ambilFungsi(nama) {
 const sumber = [
   "idAkunPenilaian", "indeksKodeTp", "susunDeskripsiTp", "terapkanKetercapaianOtomatis",
   "kunciGuruTp", "usernameGuruTp", "tpMilikAkun",
-  "siapkanIdPenilaianGuruTp", "guruPenilaiTerakhir", "tpBerlakuUntukRapor", "deskripsiRapor"
+  "siapkanIdPenilaianGuruTp", "pemilikPenilaian", "guruPenilaiTerakhir", "tpBerlakuUntukRapor",
+  "samakanTeks", "guruDariDeskripsi", "namaAkunGuru", "pengaturanValid", "penilaianGuruLain", "pengaturanDariNilai",
+  "hanyaLihatPenilaian", "deskripsiRapor"
 ].map(ambilFungsi).join("\n");
+const pengaturanBawaan = html.match(/const pengaturanBawaan = \{[^}]*\};/)[0];
 
 function konteks({ tpList, siswa = [], users = [] }) {
   const ctx = {
@@ -33,7 +36,16 @@ function konteks({ tpList, siswa = [], users = [] }) {
     nilaiSebelumDraf: new WeakMap()
   };
   vm.createContext(ctx);
-  vm.runInContext(`const idPenilaianGuruTp = new Map();\n${sumber}\nthis.idPenilaianGuruTp = idPenilaianGuruTp;`, ctx);
+  vm.runInContext(`
+    var currentUser = null;
+    var getActiveTeacherKey = () => String(currentUser?.username || 'default').toLowerCase();
+    var akunPenilaian = () => String(currentUser?.loginUsername || currentUser?.username || '').toLowerCase();
+    var getScopeKey = (kelas, mapel) => JSON.stringify([akunPenilaian(), String(kelas).trim().toUpperCase(), mapel]);
+    var ambilAlihPenilaian = new Set();
+    ${pengaturanBawaan}
+    const idPenilaianGuruTp = new Map();
+    ${sumber}
+    this.idPenilaianGuruTp = idPenilaianGuruTp;`, ctx);
   return ctx;
 }
 
@@ -116,8 +128,7 @@ const siswa = (n) => ({ nis: "S1", kelas: "VIII A", nilaiMapel: { IPS: n } });
     ...scope(undefined, "IX A", tpBaru)
   ] });
   vm.runInContext(`
-    const currentUser = { username: "wali.ix" };
-    const getActiveTeacherKey = () => "wali.ix";
+    currentUser = { username: "wali.ix", idPenilaian: "id-wali" };
     const getPenilaianConfig = () => ({ jumlahTp: 3 });
     const tpSamakanAktif = () => false;
     const kelasSejenjangLain = () => [];
@@ -176,5 +187,108 @@ assert.match(ambilFungsi("renderInputNilai"), /deskripsiRapor\(s, mapelAktif, su
   delete s.nilaiMapel.IPS.kktp;
   assert.equal(ctx.deskripsiRapor(s, "IPS", s.nilaiMapel.IPS), deskripsiLama);
 }
+
+// 11. Wali kelas membuka mapel guru lain (Matematika VII A): TP dan pengaturan mengikuti guru yang
+//     terakhir menyimpan nilai, bukan TP/pengaturan milik akun wali kelas sendiri. Hanya bisa dilihat.
+{
+  const ctx0 = konteks({ tpList: [] });
+  const idFransiska = await ctx0.idAkunPenilaian("fransiska.tampubolon");
+  const idSiswanto = await ctx0.idAkunPenilaian("a.siswanto");
+  const idNoni = await ctx0.idAkunPenilaian("noni");
+  const cfgFransiska = { kkm: 60, useBobot: true, bobotFormatif: 50, bobotSumatifLm: 20, bobotSumatifAkhir: 30,
+    jumlahTp: 3, jumlahFormatif: 3, pakaiSumatifAkhir: true };
+  const tpFransiska = ["bilangan bulat", "bilangan rasional", "rasio"];
+  const mtk = (teacherKey, teks) => teks.map((t, i) => ({ id: `TP${i + 1}`, mapel: "Matematika", teks: t, teacherKey, kelas: "VII A" }));
+  const data = {
+    nilai: 61, tercapai: [], perluBimbingan: ["TP1", "TP2", "TP3"],
+    deskripsi: `Perlu pendampingan lebih lanjut dalam ${tpFransiska.join(", ")}.`,
+    formatif: [80, 80, 80], sumatifLingkup: [57.5, 53, 50], sumatifAkhir: 33.75, kktp: 60,
+    pengaturanGuru: {
+      [`${idFransiska}/2026/2027 Ganjil`]: { revisi: 5, disimpanPada: 300, config: cfgFransiska },
+      [`${idSiswanto}/2026/2027 Ganjil`]: { revisi: 9, disimpanPada: 100, config: { ...cfgFransiska, kkm: 70 } }
+    }
+  };
+  const s = { nis: "1434", kelas: "VII A", nilaiMapel: { Matematika: data } };
+  const ctx = konteks({
+    tpList: [
+      ...mtk("fransiska tampubolon, s.pd", tpFransiska),
+      ...mtk("noni, s.pd", ["operasi bilangan bulat dan pecahan"]),
+      ...mtk("jauhari saputra, s.kom.", ["tes 1", "tes 2"])
+    ],
+    siswa: [s],
+    users: [
+      { nama: "Fransiska Tampubolon, S.Pd", username: "fransiska.tampubolon" },
+      { nama: "Noni, S.Pd", username: "noni" },
+      { nama: "A. Siswanto, S.Pd.Kim", username: "a.siswanto" }
+    ]
+  });
+  await ctx.siapkanIdPenilaianGuruTp();
+  vm.runInContext(`
+    var penilaianConfigMap = {};
+    const tpSamakanAktif = () => false;
+    const kelasSejenjangLain = () => [];
+    const getReferensiMapel = () => ({ atpTp: ["referensi 1", "referensi 2", "referensi 3"] });
+    ${ambilFungsi("getPenilaianConfig")}
+    ${ambilFungsi("getTpListForScope")}
+    this.getPenilaianConfig = getPenilaianConfig;
+    this.getTpListForScope = getTpListForScope;`, ctx);
+
+  vm.runInContext(`currentUser = { username: "noni, s.pd", loginUsername: "noni", idPenilaian: "${idNoni}" };`, ctx);
+  const lain = ctx.penilaianGuruLain("VII A", "Matematika");
+  assert.equal(lain.nama, "Fransiska Tampubolon, S.Pd");
+  const cfg = ctx.getPenilaianConfig("VII A", "Matematika");
+  assert.deepEqual({ ...cfg }, cfgFransiska);
+  assert.deepEqual([...ctx.getTpListForScope("VII A", "Matematika").map(t => t.teks)], tpFransiska);
+  // Cetak rapor tetap memakai TP Bu Fransiska.
+  assert.equal(ctx.deskripsiRapor(s, "Matematika", data), data.deskripsi);
+  // Setelah memilih "Ubah sebagai guru mapel", akun itu kembali memakai lingkupnya sendiri.
+  ctx.ambilAlihPenilaian.add(ctx.getScopeKey("VII A", "Matematika"));
+  assert.equal(ctx.hanyaLihatPenilaian("VII A", "Matematika"), null);
+
+  // Guru yang terakhir menyimpan tetap memakai pengaturannya sendiri.
+  vm.runInContext(`currentUser = { username: "fransiska tampubolon, s.pd", loginUsername: "fransiska.tampubolon", idPenilaian: "${idFransiska}" };`, ctx);
+  assert.equal(ctx.penilaianGuruLain("VII A", "Matematika"), null);
+  // Akun yang dulu menyimpan tetapi bukan yang terakhir ikut melihat pengaturan guru terakhir.
+  vm.runInContext(`currentUser = { username: "a. siswanto, s.pd.kim", loginUsername: "a.siswanto", idPenilaian: "${idSiswanto}" };`, ctx);
+  assert.equal(ctx.penilaianGuruLain("VII A", "Matematika").config.kkm, 60);
+}
+
+// 12. Data lama tanpa penanda guru (Bahasa Inggris IX B): dua akun punya TP kelas itu, guru mapel
+//     dikenali dari TP yang menyusun deskripsi tersimpan; layar wali kelas memakai TP tersebut.
+{
+  const tpAlong = ["Mendeskripsikan tumbuhan dan hewan secara umum", "Menyatakan ide-ide atau pengalaman pribadi dalam multimodal teks"];
+  const ing = (teacherKey, teks) => teks.map((t, i) => ({ id: `TP${i + 1}`, mapel: "Bahasa Inggris", teks: t, teacherKey, kelas: "IX B" }));
+  const deskripsiAlong = `Perlu pendampingan lebih lanjut dalam ${tpAlong.join(", ")}.`;
+  const data = { nilai: 55, tercapai: [], perluBimbingan: ["TP1", "TP2"], deskripsi: deskripsiAlong,
+    formatif: [], sumatifLingkup: [50, 45], sumatifAkhir: 62, kktp: 60 };
+  const s = { nis: "1364", kelas: "IX B", nilaiMapel: { "Bahasa Inggris": data } };
+  const ctx = konteks({
+    tpList: [...ing("along, s.pd", tpAlong), ...ing("jauhari saputra, s.kom.", ["memahami teks eksposisi"])],
+    siswa: [s],
+    users: [{ nama: "Along, S.Pd", username: "along" }, { nama: "Fransiska Tampubolon, S.Pd", username: "fransiska.tampubolon" }]
+  });
+  assert.deepEqual([...ctx.tpBerlakuUntukRapor("IX B", "Bahasa Inggris").map(t => t.teks)], tpAlong);
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data), deskripsiAlong);
+  vm.runInContext(`currentUser = { username: "fransiska tampubolon, s.pd", loginUsername: "fransiska.tampubolon", idPenilaian: "x" };`, ctx);
+  const lain = ctx.penilaianGuruLain("IX B", "Bahasa Inggris");
+  assert.equal(lain.nama, "Along, S.Pd");
+  assert.deepEqual([...lain.tp.map(t => t.teks)], tpAlong);
+  assert.equal(lain.config.kkm, 60);
+  assert.equal(lain.config.jumlahTp, 2);
+  assert.equal(lain.config.jumlahFormatif, 0);
+  vm.runInContext(`currentUser = { username: "along, s.pd", loginUsername: "along", idPenilaian: "y" };`, ctx);
+  assert.equal(ctx.penilaianGuruLain("IX B", "Bahasa Inggris"), null);
+  // Deskripsi yang tidak cocok dengan TP mana pun: guru tetap tidak dipastikan, teks tersimpan dipakai.
+  data.deskripsi = "Teks lain";
+  assert.equal(ctx.tpBerlakuUntukRapor("IX B", "Bahasa Inggris"), null);
+  assert.equal(ctx.deskripsiRapor(s, "Bahasa Inggris", data), "Teks lain");
+}
+
+// 13. Mode lihat saja menutup semua jalur yang mengubah nilai, TP, atau pengaturan.
+for (const nama of ["simpanNilaiKeServer", "updateKomponenAsesmen", "resetNilaiSiswa", "resetNilaiKelasMapel",
+  "openModalTP", "updatePenilaianConfigField", "handleImportNilaiExcel"]) {
+  assert.match(ambilFungsi(nama), /tolakJikaHanyaLihat\(\)/, nama);
+}
+assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabled' : ''\}/);
 
 console.log("deskripsi-rapor: semua uji lulus");
