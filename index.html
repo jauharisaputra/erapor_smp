@@ -1328,8 +1328,8 @@
           applyBiodata8335TKJ10();
           loadBiodataLocal();
           saveDbLocal();
-          pulihkanDrafNilai();
           await siapkanIdPenilaianGuruTp();
+          pulihkanDrafNilai();
           syncTerakhirMs = Date.now();
           sukses = true;
           setSyncBadge('online', `Terhubung Sheets (${db.siswa.length} Siswa)`);
@@ -1854,13 +1854,29 @@
       if (langsungSimpan) simpanDrafLokal();
     }
 
+    function kembalikanNilaiTanpaDraf(siswa, mapel) {
+      const awal = nilaiSebelumDraf.get(siswa);
+      if (!awal?.has(mapel)) return;
+      const asli = awal.get(mapel);
+      if (asli === undefined) delete siswa.nilaiMapel[mapel];
+      else siswa.nilaiMapel[mapel] = asli;
+      awal.delete(mapel);
+    }
+
     function pulihkanDrafNilai() {
       if (!currentUser) return;
       nilaiBelumDisimpan = false;
+      // Draf di perangkat ini untuk kelas+mapel yang kini dikelola guru lain tidak dipakai:
+      // nilai dan deskripsinya disusun dengan TP/pengaturan lama akun ini, sehingga layar dan
+      // cetak rapor menyimpang dari nilai yang disimpan guru mapel.
+      const milikGuruLain = new Map();
       for (const siswa of db.siswa) {
         for (const mapel of getMapelForContext(siswa.kelas)) {
-          const data = drafNilai[getScopeKey(siswa.kelas, mapel)]?.[siswa.nis];
+          const scope = getScopeKey(siswa.kelas, mapel);
+          const data = drafNilai[scope]?.[siswa.nis];
           if (!data) continue;
+          if (!milikGuruLain.has(scope)) milikGuruLain.set(scope, !!hanyaLihatPenilaian(siswa.kelas, mapel));
+          if (milikGuruLain.get(scope)) { kembalikanNilaiTanpaDraf(siswa, mapel); continue; }
           pakaiDrafNilai(siswa, mapel, data);
           nilaiBelumDisimpan = true;
         }
@@ -2197,7 +2213,10 @@
       let waktu = -Infinity;
       for (const s of db.siswa) {
         if (String(s.kelas || '').trim().toUpperCase() !== kKey) continue;
-        for (const [k, cfg] of Object.entries(s.nilaiMapel?.[mapel]?.pengaturanGuru || {})) {
+        // Pemilik dibaca dari nilai yang tersimpan di server, bukan draf di perangkat ini.
+        const awal = nilaiSebelumDraf.get(s);
+        const tersimpan = awal?.has(mapel) ? awal.get(mapel) : s.nilaiMapel?.[mapel];
+        for (const [k, cfg] of Object.entries(tersimpan?.pengaturanGuru || {})) {
           const t = cfg?.disimpanPada;
           if (!k.endsWith(akhiran) || !Number.isFinite(t) || t < waktu) continue;
           if (t > waktu) { waktu = t; pemilik.clear(); }
@@ -2342,10 +2361,19 @@
       const kelas = selectedKelas;
       const lain = penilaianGuruLain(kelas, mapel);
       if (!lain) return;
-      if (!confirm(`Nilai ${mapel} kelas ${kelas} terakhir disimpan oleh ${lain.nama}.\n\nJika Anda mengubah lalu menyimpan, TP dan pengaturan yang Anda simpan akan dipakai di rapor menggantikan milik beliau. Lanjutkan?`)) return;
-      const tpGuru = getTpListForScope(kelas, mapel).map(t => t.teks);
       const scope = getScopeKey(kelas, mapel);
+      const adaDraf = Object.keys(drafNilai[scope] || {}).length > 0;
+      if (!confirm(`Nilai ${mapel} kelas ${kelas} terakhir disimpan oleh ${lain.nama}.\n\nJika Anda mengubah lalu menyimpan, TP dan pengaturan yang Anda simpan akan dipakai di rapor menggantikan milik beliau.${adaDraf ? ' Perubahan lama Anda untuk mapel ini yang belum disimpan di perangkat ini akan dibuang.' : ''} Lanjutkan?`)) return;
+      const tpGuru = getTpListForScope(kelas, mapel).map(t => t.teks);
       ambilAlihPenilaian.add(scope);
+      // Mulai dari nilai tersimpan guru mapel; draf lama akun ini (TP/pengaturan lain) dibuang.
+      if (adaDraf) {
+        for (const siswa of db.siswa) {
+          if (String(siswa.kelas).trim().toUpperCase() === String(kelas).trim().toUpperCase()) kembalikanNilaiTanpaDraf(siswa, mapel);
+        }
+        delete drafNilai[scope];
+        simpanDrafLokal();
+      }
       penilaianConfigMap[scope] = { ...lain.config, revisi: Math.max(Date.now(), (penilaianConfigMap[scope]?.revisi || 0) + 1) };
       const tKey = getActiveTeacherKey();
       const kKey = String(kelas).trim().toUpperCase();
