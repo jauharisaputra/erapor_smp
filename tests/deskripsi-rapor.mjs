@@ -291,16 +291,59 @@ for (const nama of ["simpanNilaiKeServer", "updateKomponenAsesmen", "resetNilaiS
 }
 assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabled' : ''\}/);
 
-// 14. Cetak: bagian lanjutan tidak dipaksa ke halaman baru, tetapi pindah utuh bila tidak muat,
-// supaya satu baris mapel yang terdorong ke halaman baru tidak menambah satu halaman lagi.
+// 14. Cetak: layanan BK ikut di bawah tabel nilai bila muat; bagian B (ekstrakurikuler) sampai
+// tanda tangan selalu mulai di halaman baru dan utuh, dengan judul "Lanjutan Rapor" ikut pindah.
 {
   const css = html.slice(0, html.indexOf("</style>"));
   assert.match(css, /\.rapor-sheet\.rapor-hal-nilai \{\s*page-break-after: auto;\s*break-after: auto;/);
-  assert.match(css, /\.rapor-lanjutan \{\s*page-break-inside: avoid;\s*break-inside: avoid;/);
+  assert.match(css, /\.rapor-penutup \{\s*page-break-before: always;\s*break-before: page;/);
+  assert.match(css, /\.rapor-penutup, \.rapor-biodata-pengesahan \{\s*page-break-inside: avoid;/);
+  assert.doesNotMatch(css, /\.rapor-lanjutan \{\s*page-break-inside: avoid;/);
   const cetak = ambilFungsi("buildSingleRaporHtml");
   assert.equal((cetak.match(/class="rapor-sheet rapor-hal-nilai /g) || []).length, 1);
   assert.equal((cetak.match(/class="rapor-sheet rapor-lanjutan /g) || []).length, 1);
   assert.ok(cetak.indexOf("rapor-hal-nilai") < cetak.indexOf("rapor-lanjutan"));
+  const penutup = cetak.indexOf('<div class="rapor-penutup">');
+  assert.ok(penutup > cetak.indexOf("rapor-bk") && penutup < cetak.indexOf("Lanjutan Rapor"));
+  assert.ok(cetak.indexOf("Lanjutan Rapor") < cetak.indexOf("B. EKSTRAKURIKULER"));
+}
+
+// 14b. Pengaturan penilaian: kosong (0) bila guru belum pernah mengisi; nilai tidak bisa diinput,
+// disimpan, atau diimpor sebelum KKM dan jumlah TP terisi; pengajar aktif mengikuti guru mapel.
+{
+  assert.match(html, /const pengaturanKosong = \{\s*kkm: 0,[^}]*jumlahTp: 0, jumlahFormatif: 0, pakaiSumatifAkhir: false/);
+  const ctx = vm.createContext({});
+  vm.runInContext(ambilFungsi("pengaturanBelumDiisi"), ctx);
+  assert.equal(ctx.pengaturanBelumDiisi({ kkm: 0, jumlahTp: 0 }), true);
+  assert.equal(ctx.pengaturanBelumDiisi({ kkm: 75, jumlahTp: 0 }), true);
+  assert.equal(ctx.pengaturanBelumDiisi({ kkm: 0, jumlahTp: 3 }), true);
+  assert.equal(ctx.pengaturanBelumDiisi({ kkm: 60, jumlahTp: 3 }), false);
+  for (const nama of ["simpanNilaiKeServer", "updateKomponenAsesmen", "resetNilaiSiswa", "resetNilaiKelasMapel",
+    "handleImportNilaiExcel", "downloadTemplateNilaiExcel"]) {
+    assert.match(ambilFungsi(nama), /tolakJikaPengaturanKosong\(\)/, nama);
+  }
+  const cfgFn = ambilFungsi("getPenilaianConfig");
+  assert.match(cfgFn, /if \(!adaRiwayat\)/);
+  assert.match(cfgFn, /Object\.keys\(drafNilai\[scope\] \|\| \{\}\)\.length/);
+  assert.match(ambilFungsi("getTpListForScope"), /if \(!\(Number\(cfg\.jumlahTp\) >= 1\)\) return \[\];/);
+  const render = ambilFungsi("renderInputNilai");
+  assert.match(render, /const pengajarAktif = namaPengatur;/);
+  assert.match(render, /\$\{pengajarAktif\}/);
+  assert.doesNotMatch(render, /Pengajar Aktif<\/span>\s*<span class="font-semibold text-blue-900">\$\{currentUser/);
+  // Konfigurasi lokal tanpa revisi (isian bawaan lama) dibuang saat aplikasi dimuat.
+  assert.match(html, /if \(k\.startsWith\('\['\) && !\(v && v\.revisi\)\) delete penilaianConfigMap\[k\];/);
+}
+
+// 14c. Kolom ketik TP: textarea menonjol di atas jendela TP; tambah/ubah/hapus TP memberi notifikasi.
+{
+  const modal = html.slice(html.indexOf('id="modal-tp"'), html.indexOf("MODAL EDIT AKUN GURU"));
+  assert.equal((modal.match(/id="new-tp-input"/g) || []).length, 1);
+  assert.match(modal, /<textarea id="new-tp-input"/);
+  assert.ok(modal.indexOf("new-tp-input") < modal.indexOf("tp-list-container"));
+  assert.ok(modal.indexOf("tp-list-container") < modal.indexOf("modal-cp-text"));
+  for (const nama of ["addTP", "usePresetTP", "addAllPresetTP", "editTeksTPScope", "hapusSatuTPScope"]) {
+    assert.match(ambilFungsi(nama), /notifSimpanTp\(|tampilkanNotif\(/, nama);
+  }
 }
 
 // 15. Draf lama di perangkat wali kelas (Matematika IX A): akun itu pernah mengubah pengaturan tanpa

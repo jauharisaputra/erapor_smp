@@ -78,21 +78,18 @@ with sync_playwright() as play:
         page.wait_for_function("getComputedStyle(document.querySelector('.rapor-nilai')).width !== 'auto'")
     prepare("VIII A", 1, 0, True)
     short = pages(page, "print-short")
-    # Bagian lanjutan ikut di bawah tabel nilai bila muat, bukan dipaksa ke halaman baru.
-    assert len(short) == 1 and page_for(short, "MULAIBK") == 0
-    for tag in ["AKHIRBK", "B. EKSTRAKURIKULER", "Kepala Simulasi"]:
-        assert page_for(short, tag) == 0
+    # Layanan BK ikut di bawah tabel nilai; bagian B sampai tanda tangan selalu di halaman baru.
+    assert len(short) == 2 and page_for(short, "MULAIBK") == page_for(short, "AKHIRBK") == 0
+    for tag in ["LANJUTAN RAPOR", "B. EKSTRAKURIKULER", "Kepala Simulasi"]:
+        assert page_for(short, tag) == 1
     prepare("VIII A", 1, 8, True)
     long = pages(page, "print-long")
     assert len(long) >= 3
     for i in range(11):
         assert page_for(long, f"MULAI{i}") == page_for(long, f"AKHIR{i}")
-    assert page_for(long, "AKHIRBK") == page_for(long, "B. EKSTRAKURIKULER") == page_for(long, "Kepala Simulasi")
-    assert page_for(long, "LANJUTAN RAPOR") == page_for(long, "Kepala Simulasi")
-    # Bila sisa halaman terakhir tabel nilai cukup, bagian lanjutan menumpang di sana
-    # sehingga satu baris mapel yang terdorong tidak menambah halaman.
-    if page_for(long, "LANJUTAN RAPOR") == page_for(long, "AKHIR10"):
-        assert len(long) == page_for(long, "AKHIR10") + 1
+    assert page_for(long, "MULAIBK") == page_for(long, "AKHIRBK")
+    assert page_for(long, "B. EKSTRAKURIKULER") == page_for(long, "Kepala Simulasi") == page_for(long, "LANJUTAN RAPOR")
+    assert page_for(long, "B. EKSTRAKURIKULER") == len(long) - 1 > page_for(long, "AKHIRBK") >= page_for(long, "AKHIR10")
     prepare("VIII A", 1, 0, True)
     page.evaluate("""() => {
       const bk = db.siswa[0].nilaiMapel['Bimbingan dan Konseling'];
@@ -109,7 +106,7 @@ with sync_playwright() as play:
     }""")
     overflow_bk = pages(page, "print-overflow-bk")
     assert page_for(overflow_bk, "MULAIBK") == 1 < page_for(overflow_bk, "AKHIRBK")
-    assert page_for(overflow_bk, "B. EKSTRAKURIKULER") == page_for(overflow_bk, "Kepala Simulasi")
+    assert page_for(overflow_bk, "B. EKSTRAKURIKULER") == page_for(overflow_bk, "Kepala Simulasi") > page_for(overflow_bk, "AKHIRBK")
     prepare("VII B", 1, 0, True)
     page.emulate_media(media="print")
     delta, ukuran = page.locator(".rapor-biodata-pengesahan").evaluate("""el => {
@@ -121,15 +118,18 @@ with sync_playwright() as play:
     assert abs(delta) <= 1, delta
     assert ukuran == "16px", ukuran  # 12 pt
     grade7 = pages(page, "print-grade7")
-    assert len(grade7) == 3, [p[:150] for p in grade7]
+    assert len(grade7) == 4, [p[:150] for p in grade7]
     assert page_for(grade7, "IDENTITAS PESERTA DIDIK") == 1
     assert "Pemangkat, 20 Desember 2026" in grade7[1]
     assert page_for(grade7, "MULAIBK") == 2
+    assert page_for(grade7, "B. EKSTRAKURIKULER") == page_for(grade7, "Kepala Simulasi") == 3
     prepare("IX B", 2, 0, False)
     bulk = pages(page, "print-bulk")
-    assert len(bulk) == 2, [p[:150] for p in bulk]
-    assert "SISWA SIMULASI 1" in bulk[0] and "SISWA SIMULASI 2" in bulk[1]
-    assert "B. EKSTRAKURIKULER" in bulk[0] and "B. EKSTRAKURIKULER" in bulk[1]
+    assert len(bulk) == 4, [p[:150] for p in bulk]
+    assert "SISWA SIMULASI 1" in bulk[0] and "SISWA SIMULASI 1" in bulk[1]
+    assert "SISWA SIMULASI 2" in bulk[2] and "SISWA SIMULASI 2" in bulk[3]
+    assert "B. EKSTRAKURIKULER" not in bulk[0] + bulk[2]
+    assert "B. EKSTRAKURIKULER" in bulk[1] and "B. EKSTRAKURIKULER" in bulk[3]
     assert "Bimbingan dan Konseling" not in "".join(bulk)
     assert not errors, errors
-    print("OK: A4 singkat 1 halaman, deskripsi panjang", len(long), "halaman, kelas VII 3 halaman, BK panjang dengan penutup utuh, serta cetak batch tanpa BK 2 halaman")
+    print("OK: A4 singkat 2 halaman (bagian B di halaman baru), deskripsi panjang", len(long), "halaman, kelas VII 4 halaman, BK panjang dengan penutup utuh, serta cetak batch tanpa BK 4 halaman")
