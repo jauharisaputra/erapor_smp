@@ -3715,15 +3715,15 @@
               <div class="flex gap-2">
                 <div>
                   <label class="text-[10px] text-slate-500 block">Sakit</label>
-                  <input type="number" min="0" value="${s.absensi.sakit}" onchange="updateWalasField('${s.nis}', 'sakit', this.value)" class="w-14 px-2 py-1 border rounded text-center text-xs">
+                  <input type="text" inputmode="numeric" value="${teksAbsensiIsian(s.absensi.sakit)}" onfocus="if (this.value === '-') this.select()" onchange="isianAbsensiDiubah(this, '${s.nis}', 'sakit')" title="Isi angka hari, atau strip (-) bila tidak ada" class="w-14 px-2 py-1 border rounded text-center text-xs">
                 </div>
                 <div>
                   <label class="text-[10px] text-slate-500 block">Izin</label>
-                  <input type="number" min="0" value="${s.absensi.izin}" onchange="updateWalasField('${s.nis}', 'izin', this.value)" class="w-14 px-2 py-1 border rounded text-center text-xs">
+                  <input type="text" inputmode="numeric" value="${teksAbsensiIsian(s.absensi.izin)}" onfocus="if (this.value === '-') this.select()" onchange="isianAbsensiDiubah(this, '${s.nis}', 'izin')" title="Isi angka hari, atau strip (-) bila tidak ada" class="w-14 px-2 py-1 border rounded text-center text-xs">
                 </div>
                 <div>
                   <label class="text-[10px] text-slate-500 block">Alpa</label>
-                  <input type="number" min="0" value="${s.absensi.alpa}" onchange="updateWalasField('${s.nis}', 'alpa', this.value)" class="w-14 px-2 py-1 border rounded text-center text-xs">
+                  <input type="text" inputmode="numeric" value="${teksAbsensiIsian(s.absensi.alpa)}" onfocus="if (this.value === '-') this.select()" onchange="isianAbsensiDiubah(this, '${s.nis}', 'alpa')" title="Isi angka hari, atau strip (-) bila tidak ada" class="w-14 px-2 py-1 border rounded text-center text-xs">
                 </div>
               </div>
             </td>
@@ -3799,9 +3799,9 @@
     function updateWalasField(nis, field, val) {
       const s = db.siswa.find(x => x.nis === nis);
       if (!s) return;
-      if (field === 'sakit') s.absensi.sakit = parseInt(val) || 0;
-      if (field === 'izin') s.absensi.izin = parseInt(val) || 0;
-      if (field === 'alpa') s.absensi.alpa = parseInt(val) || 0;
+      if (field === 'sakit') s.absensi.sakit = angkaAbsensi(val);
+      if (field === 'izin') s.absensi.izin = angkaAbsensi(val);
+      if (field === 'alpa') s.absensi.alpa = angkaAbsensi(val);
       if (field === 'ekskul_nama') s.ekskul[0].nama = val;
       if (field === 'ekskul_ket') s.ekskul[0].ket = val;
       if (field === 'kenaikan') s.kenaikan = val;
@@ -4214,12 +4214,34 @@
       return String(teks ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    // Absensi: kosong, "-", atau 0 berarti tidak ada ketidakhadiran.
+    // Data tetap disimpan sebagai angka (0), tetapi ditampilkan sebagai "-"
+    // di kolom isian dan di rapor, sesuai arahan agar rapor tidak memuat angka 0.
+    function angkaAbsensi(nilai) {
+      const cocok = String(nilai ?? '').trim().match(/^\d+/);
+      if (!cocok) return 0;
+      const n = parseInt(cocok[0], 10);
+      return n > 0 ? n : 0;
+    }
+    function teksAbsensiIsian(nilai) {
+      const n = angkaAbsensi(nilai);
+      return n > 0 ? String(n) : '-';
+    }
+    function teksAbsensiRapor(nilai) {
+      const n = angkaAbsensi(nilai);
+      return n > 0 ? `${n} hari` : '-';
+    }
+    function isianAbsensiDiubah(el, nis, field) {
+      updateWalasField(nis, field, el.value);
+      el.value = teksAbsensiIsian(el.value);
+    }
+
     // Tabel ekstrakurikuler rapor: satu baris per kegiatan. Keterangan hanya hasilnya;
     // nama kegiatan yang terlanjur diketik di depan keterangan ("Bola Basket: Baik") dibuang.
     function barisEkskulRapor(ekskul) {
       const baris = (Array.isArray(ekskul) ? ekskul : [])
         .map(e => ({ nama: String(e?.nama || '').trim(), ket: String(e?.ket || '').trim() }))
-        .filter(e => e.nama && e.nama !== '-')
+        .filter(e => e.nama && e.nama !== '-' && e.nama !== '0')
         .map(e => {
           let ket = e.ket;
           if (ket.toLowerCase().startsWith(e.nama.toLowerCase())) {
@@ -4227,7 +4249,7 @@
             if (/^\s*[:\-–]/.test(sisa)) ket = sisa.replace(/^\s*[:\-–]\s*/, '');
           }
           ket = ket.trim();
-          return { nama: e.nama, ket: ket && ket !== '-' ? ket : '-' };
+          return { nama: e.nama, ket: ket && ket !== '-' && ket !== '0' ? ket : '-' };
         });
       return baris.length ? baris : [{ nama: '-', ket: '-' }];
     }
@@ -4359,9 +4381,9 @@
             <div>
               <p class="font-bold mb-1.5">C. KETIDAKHADIRAN</p>
               <table class="w-full border-collapse border border-black">
-                <tr><td class="border border-black px-2 py-1">Sakit</td><td class="border border-black px-2 py-1 w-24 text-center">${s.absensi.sakit} hari</td></tr>
-                <tr><td class="border border-black px-2 py-1">Izin</td><td class="border border-black px-2 py-1 text-center">${s.absensi.izin} hari</td></tr>
-                <tr><td class="border border-black px-2 py-1">Tanpa Keterangan</td><td class="border border-black px-2 py-1 text-center">${s.absensi.alpa} hari</td></tr>
+                <tr><td class="border border-black px-2 py-1">Sakit</td><td class="border border-black px-2 py-1 w-24 text-center">${teksAbsensiRapor(s.absensi.sakit)}</td></tr>
+                <tr><td class="border border-black px-2 py-1">Izin</td><td class="border border-black px-2 py-1 text-center">${teksAbsensiRapor(s.absensi.izin)}</td></tr>
+                <tr><td class="border border-black px-2 py-1">Tanpa Keterangan</td><td class="border border-black px-2 py-1 text-center">${teksAbsensiRapor(s.absensi.alpa)}</td></tr>
               </table>
             </div>
           </div>
