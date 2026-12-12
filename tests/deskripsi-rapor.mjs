@@ -291,4 +291,16 @@ for (const nama of ["simpanNilaiKeServer", "updateKomponenAsesmen", "resetNilaiS
 }
 assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabled' : ''\}/);
 
+// 14. Cetak: bagian lanjutan tidak dipaksa ke halaman baru, tetapi pindah utuh bila tidak muat,
+// supaya satu baris mapel yang terdorong ke halaman baru tidak menambah satu halaman lagi.
+{
+  const css = html.slice(0, html.indexOf("</style>"));
+  assert.match(css, /\.rapor-sheet\.rapor-hal-nilai \{\s*page-break-after: auto;\s*break-after: auto;/);
+  assert.match(css, /\.rapor-lanjutan \{\s*page-break-inside: avoid;\s*break-inside: avoid;/);
+  const cetak = ambilFungsi("buildSingleRaporHtml");
+  assert.equal((cetak.match(/class="rapor-sheet rapor-hal-nilai /g) || []).length, 1);
+  assert.equal((cetak.match(/class="rapor-sheet rapor-lanjutan /g) || []).length, 1);
+  assert.ok(cetak.indexOf("rapor-hal-nilai") < cetak.indexOf("rapor-lanjutan"));
+}
+
 console.log("deskripsi-rapor: semua uji lulus");
