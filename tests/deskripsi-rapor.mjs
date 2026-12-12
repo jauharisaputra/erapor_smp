@@ -303,4 +303,91 @@ assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabl
   assert.ok(cetak.indexOf("rapor-hal-nilai") < cetak.indexOf("rapor-lanjutan"));
 }
 
+// 15. Draf lama di perangkat wali kelas (Matematika IX A): akun itu pernah mengubah pengaturan tanpa
+//     menyimpan, lalu guru mapel menyimpan nilai. Draf itu tidak dipakai untuk layar maupun cetak,
+//     dan tidak membuat akun wali kelas terbaca sebagai guru terakhir.
+{
+  const ctx0 = konteks({ tpList: [] });
+  const idFransiska = await ctx0.idAkunPenilaian("fransiska.tampubolon");
+  const idHeni = await ctx0.idAkunPenilaian("heni.yusnita");
+  const tpFransiska = ["menyelesaikan sistem persamaan linear dua variabel", "menghitung luas permukaan dan volume bangun ruang"];
+  const tpHeni = ["bilangan berpangkat dan notasi ilmiah", "fungsi kuadrat dan persamaan kuadrat"];
+  const mtk = (teacherKey, teks) => teks.map((t, i) => ({ id: `TP${i + 1}`, mapel: "Matematika", teks: t, teacherKey, kelas: "IX A" }));
+  const cfgFransiska = { kkm: 68, useBobot: true, bobotFormatif: 50, bobotSumatifLm: 30, bobotSumatifAkhir: 20, jumlahTp: 2, jumlahFormatif: 2, pakaiSumatifAkhir: true };
+  const cfgHeni = { ...cfgFransiska, kkm: 60, useBobot: false };
+  const pengaturan = {
+    [`${idHeni}/2026/2027 Ganjil`]: { revisi: 1, disimpanPada: 100, config: cfgHeni },
+    [`${idFransiska}/2026/2027 Ganjil`]: { revisi: 2, disimpanPada: 200, config: cfgFransiska }
+  };
+  const tersimpan = { nilai: 68, tercapai: ["TP1"], perluBimbingan: ["TP2"],
+    deskripsi: `Menunjukkan penguasaan yang baik dalam ${tpFransiska[0]}. Perlu pendampingan lebih lanjut dalam ${tpFransiska[1]}.`,
+    formatif: [92, 92], sumatifLingkup: [50, 63.5], sumatifAkhir: 25, kktp: 68, pengaturanGuru: pengaturan };
+  // Draf dibuat sebelum Bu Fransiska menyimpan: belum ada penanda simpan beliau, KKM 68 tanpa bobot.
+  const draf = { ...tersimpan, nilai: 65, tercapai: [], perluBimbingan: ["TP1", "TP2"],
+    deskripsi: `Perlu pendampingan lebih lanjut dalam ${tpHeni.join(", ")}.`,
+    pengaturanGuru: { [`${idHeni}/2026/2027 Ganjil`]: pengaturan[`${idHeni}/2026/2027 Ganjil`] } };
+  const s = { nis: "1290", kelas: "IX A", nilaiMapel: { Matematika: tersimpan } };
+  const s2 = { nis: "1291", kelas: "IX A", nilaiMapel: { Matematika: { ...tersimpan } } };
+  const ctx = konteks({
+    tpList: [...mtk("fransiska tampubolon, s.pd", tpFransiska), ...mtk("heni yusnita, s.pd", tpHeni)],
+    siswa: [s, s2],
+    users: [
+      { nama: "Fransiska Tampubolon, S.Pd", username: "fransiska.tampubolon" },
+      { nama: "Heni Yusnita, S.Pd", username: "heni.yusnita" }
+    ]
+  });
+  await ctx.siapkanIdPenilaianGuruTp();
+  vm.runInContext(`
+    var nilaiBelumDisimpan = false;
+    var drafNilai = {};
+    var tersimpanLokal = 0;
+    const getMapelForContext = () => ["Matematika"];
+    const simpanDrafLokal = () => { tersimpanLokal++; };
+    ${ambilFungsi("pakaiDrafNilai")}
+    ${ambilFungsi("kembalikanNilaiTanpaDraf")}
+    ${ambilFungsi("pulihkanDrafNilai")}
+    currentUser = { username: "heni yusnita, s.pd", loginUsername: "heni.yusnita", idPenilaian: "${idHeni}" };
+    this.pulihkanDrafNilai = pulihkanDrafNilai;
+    this.ambil = () => ({ drafNilai, nilaiBelumDisimpan, tersimpanLokal });`, ctx);
+  const scopeMtk = ctx.getScopeKey("IX A", "Matematika");
+  ctx.ambil().drafNilai[scopeMtk] = { "1290": draf, "1291": draf };
+
+  ctx.pulihkanDrafNilai();
+  assert.equal(s.nilaiMapel.Matematika, tersimpan);
+  assert.equal(ctx.ambil().nilaiBelumDisimpan, false);
+  assert.equal(ctx.penilaianGuruLain("IX A", "Matematika").nama, "Fransiska Tampubolon, S.Pd");
+  assert.equal(ctx.deskripsiRapor(s, "Matematika", s.nilaiMapel.Matematika), tersimpan.deskripsi);
+  // Draf tidak dihapus diam-diam; tetap ada sampai akun itu memilih mengubah sebagai guru mapel.
+  assert.ok(ctx.ambil().drafNilai[scopeMtk]);
+
+  // Sudah terpasang dari versi lama (draf dipakai): dikembalikan ke nilai tersimpan, dan pemilik
+  // tetap dibaca dari nilai tersimpan, bukan dari draf.
+  const tersimpan2 = s2.nilaiMapel.Matematika;
+  ctx.nilaiSebelumDraf.set(s, new Map([["Matematika", tersimpan]]));
+  ctx.nilaiSebelumDraf.set(s2, new Map([["Matematika", tersimpan2]]));
+  s.nilaiMapel.Matematika = draf;
+  s2.nilaiMapel.Matematika = draf;
+  assert.equal(ctx.penilaianGuruLain("IX A", "Matematika").nama, "Fransiska Tampubolon, S.Pd");
+  ctx.pulihkanDrafNilai();
+  assert.equal(s.nilaiMapel.Matematika, tersimpan);
+  assert.equal(s2.nilaiMapel.Matematika, tersimpan2);
+
+  // Akun yang memang pemilik tetap memakai drafnya.
+  vm.runInContext(`currentUser = { username: "fransiska tampubolon, s.pd", loginUsername: "fransiska.tampubolon", idPenilaian: "${idFransiska}" };`, ctx);
+  const scopeFr = ctx.getScopeKey("IX A", "Matematika");
+  ctx.ambil().drafNilai[scopeFr] = { "1290": { ...tersimpan, nilai: 70 } };
+  ctx.pulihkanDrafNilai();
+  assert.equal(s.nilaiMapel.Matematika.nilai, 70);
+  assert.equal(ctx.ambil().nilaiBelumDisimpan, true);
+}
+
+// 16. Sinkron menghitung id guru sebelum memulihkan draf, dan ambil alih membuang draf lama akun itu.
+{
+  const sinkron = html.slice(html.indexOf("applyBiodata8335TKJ10();\n          loadBiodataLocal();"));
+  assert.ok(sinkron.indexOf("await siapkanIdPenilaianGuruTp();") < sinkron.indexOf("pulihkanDrafNilai();"));
+  const ambilAlih = ambilFungsi("ambilAlihPenilaianAktif");
+  assert.match(ambilAlih, /kembalikanNilaiTanpaDraf\(siswa, mapel\)/);
+  assert.match(ambilAlih, /delete drafNilai\[scope\];\s*simpanDrafLokal\(\);/);
+}
+
 console.log("deskripsi-rapor: semua uji lulus");
