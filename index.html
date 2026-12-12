@@ -69,6 +69,19 @@
         page-break-after: auto;
         break-after: auto;
       }
+      /* Bagian lanjutan (BK, ekskul, ketidakhadiran, catatan, tanda tangan) tidak
+         dipaksa ke halaman baru. Ia ikut di bawah tabel nilai bila muat, dan pindah
+         utuh ke halaman berikutnya bila tidak, sehingga satu baris mapel yang
+         terdorong ke halaman baru tidak menambah satu halaman lagi. */
+      .rapor-sheet.rapor-hal-nilai {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .rapor-lanjutan {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .rapor-nilai td.leading-relaxed { line-height: 1.45 !important; }
       .rapor-cover { min-height: 260mm !important; }
       .rapor-nilai tr, .rapor-penutup, .rapor-biodata-pengesahan {
         page-break-inside: avoid;
@@ -4098,7 +4111,7 @@
       const nilaiAkademik = wajib + pilihan || '<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran akademik belum diisi.</td></tr>';
 
       const halamanNilaiHtml = `
-        <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+        <div class="rapor-sheet rapor-hal-nilai bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
           <div class="text-center border-b-2 border-black pb-3 mb-5">
             <h2 class="text-base font-bold uppercase tracking-wide">LAPORAN HASIL BELAJAR (RAPOR)</h2>
             <h3 class="text-sm font-bold uppercase">${db.sekolah.nama}</h3>
@@ -4126,7 +4139,7 @@
           <p class="font-bold text-xs mb-1.5">A. NILAI AKADEMIK</p>
           ${renderTabelNilai(nilaiAkademik)}
         </div>
-        <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+        <div class="rapor-sheet rapor-lanjutan bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
           <div class="border-b-2 border-black pb-2 mb-4">
             <h2 class="text-sm font-bold uppercase">Lanjutan Rapor</h2>
             <p class="text-xs">${s.nama} · Kelas ${s.kelas}</p>
