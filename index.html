@@ -4074,6 +4074,28 @@
       w.document.close();
     }
 
+    function escHtml(teks) {
+      return String(teks ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // Tabel ekstrakurikuler rapor: satu baris per kegiatan. Keterangan hanya hasilnya;
+    // nama kegiatan yang terlanjur diketik di depan keterangan ("Bola Basket: Baik") dibuang.
+    function barisEkskulRapor(ekskul) {
+      const baris = (Array.isArray(ekskul) ? ekskul : [])
+        .map(e => ({ nama: String(e?.nama || '').trim(), ket: String(e?.ket || '').trim() }))
+        .filter(e => e.nama && e.nama !== '-')
+        .map(e => {
+          let ket = e.ket;
+          if (ket.toLowerCase().startsWith(e.nama.toLowerCase())) {
+            const sisa = ket.slice(e.nama.length);
+            if (/^\s*[:\-–]/.test(sisa)) ket = sisa.replace(/^\s*[:\-–]\s*/, '');
+          }
+          ket = ket.trim();
+          return { nama: e.nama, ket: ket && ket !== '-' ? ket : '-' };
+        });
+      return baris.length ? baris : [{ nama: '-', ket: '-' }];
+    }
+
     function buildSingleRaporHtml(s, includeCoverBiodata = true) {
       ensureSiswaDefaults(s);
 
@@ -4183,15 +4205,18 @@
               <table class="w-full border-collapse border border-black">
                 <thead>
                   <tr class="bg-gray-100">
+                    <th class="border border-black px-2 py-1 w-8">No</th>
                     <th class="border border-black px-2 py-1">Kegiatan</th>
                     <th class="border border-black px-2 py-1">Keterangan</th>
                   </tr>
                 </thead>
                 <tbody>
+                  ${barisEkskulRapor(s.ekskul).map((e, i) => `
                   <tr>
-                    <td class="border border-black px-2 py-1 font-semibold">${s.ekskul.filter(e => e.nama).map(e => e.nama).join(", ")}</td>
-                    <td class="border border-black px-2 py-1">${s.ekskul.filter(e => e.nama).map(e => `${e.nama}: ${e.ket}`).join("; ")}</td>
-                  </tr>
+                    <td class="border border-black px-2 py-1 text-center">${e.nama === '-' ? '' : i + 1}</td>
+                    <td class="border border-black px-2 py-1 font-semibold">${escHtml(e.nama)}</td>
+                    <td class="border border-black px-2 py-1">${escHtml(e.ket)}</td>
+                  </tr>`).join('')}
                 </tbody>
               </table>
             </div>

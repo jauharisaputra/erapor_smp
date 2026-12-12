@@ -390,4 +390,23 @@ assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabl
   assert.match(ambilAlih, /delete drafNilai\[scope\];\s*simpanDrafLokal\(\);/);
 }
 
+// 17. Ekstrakurikuler (Bu Lena, VIII A): satu baris bernomor per kegiatan, keterangan hanya hasilnya.
+{
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(`${ambilFungsi("escHtml")}\n${ambilFungsi("barisEkskulRapor")}\nthis.baris = barisEkskulRapor;`, ctx);
+  const b = (x) => JSON.parse(JSON.stringify(ctx.baris(x)));
+  assert.deepEqual(b([{ nama: "Bola Basket", ket: "Baik" }, { nama: "Seni Musik", ket: "Seni Musik: Cukup" }]),
+    [{ nama: "Bola Basket", ket: "Baik" }, { nama: "Seni Musik", ket: "Cukup" }]);
+  assert.deepEqual(b([{ nama: "Lainnya", ket: "" }, { nama: "", ket: "" }]), [{ nama: "Lainnya", ket: "-" }]);
+  assert.deepEqual(b([{ nama: "-", ket: "-" }]), [{ nama: "-", ket: "-" }]);
+  assert.deepEqual(b(undefined), [{ nama: "-", ket: "-" }]);
+  // Keterangan yang kebetulan diawali nama kegiatan tanpa pemisah tidak dipotong.
+  assert.deepEqual(b([{ nama: "Pramuka", ket: "Pramuka aktif" }]), [{ nama: "Pramuka", ket: "Pramuka aktif" }]);
+  const cetak = ambilFungsi("buildSingleRaporHtml");
+  assert.match(cetak, /barisEkskulRapor\(s\.ekskul\)\.map\(\(e, i\) =>/);
+  assert.doesNotMatch(cetak, /\$\{e\.nama\}: \$\{e\.ket\}/);
+  assert.doesNotMatch(cetak, /e\.nama\)\.join\(", "\)/);
+}
+
 console.log("deskripsi-rapor: semua uji lulus");
