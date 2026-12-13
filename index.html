@@ -69,7 +69,10 @@
         page-break-after: auto;
         break-after: auto;
       }
-      /* Layanan BK ikut di bawah tabel nilai bila muat (utuh). Bagian B (ekstrakurikuler)
+      /* Kolom Capaian Kompetensi dibuat lebar (kolom Mata Pelajaran dan Nilai dipersempit)
+         agar deskripsi panjang tidak memanjangkan baris: mapel 1-11 dan BK muat di dua
+         halaman, bagian B sampai tanda tangan di halaman ketiga.
+         Layanan BK ikut di bawah tabel nilai bila muat (utuh). Bagian B (ekstrakurikuler)
          sampai tanda tangan selalu mulai di halaman baru dan tidak terpisah, sesuai
          masukan guru: bagian B turun ke halaman berikutnya bersama tanda tangan. */
       .rapor-sheet.rapor-hal-nilai {
@@ -4305,9 +4308,9 @@
           <table class="rapor-nilai w-full border-collapse border border-black text-xs mb-5">
             <thead>
               <tr class="bg-gray-100">
-                <th class="border border-black px-2 py-1.5 w-10">No</th>
-                <th class="border border-black px-2 py-1.5 w-64">Mata Pelajaran</th>
-                <th class="border border-black px-2 py-1.5 w-20">Nilai Akhir</th>
+                <th class="border border-black px-2 py-1.5 w-8">No</th>
+                <th class="border border-black px-2 py-1.5 w-40">Mata Pelajaran</th>
+                <th class="border border-black px-2 py-1.5 w-16">Nilai Akhir</th>
                 <th class="border border-black px-2 py-1.5">Capaian Kompetensi</th>
               </tr>
             </thead>
