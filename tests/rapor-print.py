@@ -90,18 +90,29 @@ with sync_playwright() as play:
     assert page_for(long, "MULAIBK") == page_for(long, "AKHIRBK")
     assert page_for(long, "B. EKSTRAKURIKULER") == page_for(long, "Kepala Simulasi") == page_for(long, "LANJUTAN RAPOR")
     assert page_for(long, "B. EKSTRAKURIKULER") == len(long) - 1 > page_for(long, "AKHIRBK") >= page_for(long, "AKHIR10")
+    # Kasus rapor VII A (Desember 2026): deskripsi 11 mapel sekitar 370 huruf masing-masing.
+    # Kolom Capaian Kompetensi yang lebar membuat mapel 1-11 dan BK muat di dua halaman,
+    # sehingga bagian B sampai tanda tangan di halaman ketiga (total 3 halaman, bukan 4).
+    prepare("VIII A", 1, 5, True)
+    sedang = pages(page, "print-sedang")
+    assert len(sedang) == 3, [p[:120] for p in sedang]
+    for i in range(11):
+        assert page_for(sedang, f"MULAI{i}") == page_for(sedang, f"AKHIR{i}")
+    assert page_for(sedang, "MULAIBK") == page_for(sedang, "AKHIRBK") == 1, [p[:120] for p in sedang]
+    assert page_for(sedang, "B. EKSTRAKURIKULER") == page_for(sedang, "Kepala Simulasi") == 2
     prepare("VIII A", 1, 0, True)
     page.evaluate("""() => {
       const bk = db.siswa[0].nilaiMapel['Bimbingan dan Konseling'];
-      bk.deskripsi = 'MULAIBK ' + 'Peserta didik melakukan refleksi dan menyusun tujuan belajar. '.repeat(34) + 'AKHIRBK';
+      bk.deskripsi = 'MULAIBK ' + 'Peserta didik melakukan refleksi dan menyusun tujuan belajar. '.repeat(55) + 'AKHIRBK';
       navigate('cetak-rapor');
     }""")
+    # Jumlah ulangan disesuaikan dengan kolom Capaian yang lebih lebar (baris lebih pendek).
     long_bk = pages(page, "print-long-bk")
     assert page_for(long_bk, "MULAIBK") == page_for(long_bk, "AKHIRBK") == 1, [p[:120] for p in long_bk]
     assert page_for(long_bk, "B. EKSTRAKURIKULER") == page_for(long_bk, "Kepala Simulasi") == 2, [p[:120] for p in long_bk]
     page.evaluate("""() => {
       const bk = db.siswa[0].nilaiMapel['Bimbingan dan Konseling'];
-      bk.deskripsi = 'MULAIBK ' + 'Peserta didik melakukan refleksi dan menyusun tujuan belajar. '.repeat(60) + 'AKHIRBK';
+      bk.deskripsi = 'MULAIBK ' + 'Peserta didik melakukan refleksi dan menyusun tujuan belajar. '.repeat(100) + 'AKHIRBK';
       navigate('cetak-rapor');
     }""")
     overflow_bk = pages(page, "print-overflow-bk")
@@ -132,4 +143,4 @@ with sync_playwright() as play:
     assert "B. EKSTRAKURIKULER" in bulk[1] and "B. EKSTRAKURIKULER" in bulk[3]
     assert "Bimbingan dan Konseling" not in "".join(bulk)
     assert not errors, errors
-    print("OK: A4 singkat 2 halaman (bagian B di halaman baru), deskripsi panjang", len(long), "halaman, kelas VII 4 halaman, BK panjang dengan penutup utuh, serta cetak batch tanpa BK 4 halaman")
+    print("OK: A4 singkat 2 halaman (bagian B di halaman baru), deskripsi sedang 3 halaman, deskripsi panjang", len(long), "halaman, kelas VII 4 halaman, BK panjang dengan penutup utuh, serta cetak batch tanpa BK 4 halaman")
