@@ -3840,8 +3840,9 @@
               </select>
               <p class="text-[10px] text-slate-400 mt-1">Dicetak hanya pada rapor Semester Genap.</p>
             </td>
-            <td class="p-3">
-              <textarea rows="2" onchange="updateWalasField('${s.nis}', 'catatan', this.value)" class="w-full p-2 border rounded text-xs">${s.catatanWalas}</textarea>
+            <td class="p-3 min-w-[280px]">
+              <textarea rows="${catatanWalasKosong(s.catatanWalas) ? 2 : 5}" onchange="updateWalasField('${s.nis}', 'catatan', this.value)" class="w-full p-2 border rounded text-xs leading-relaxed ${nisCatatanOtomatis.has(String(s.nis)) ? 'bg-violet-50 border-violet-300' : ''}">${escHtml(s.catatanWalas ?? '')}</textarea>
+              <button type="button" onclick="buatUlangCatatanSiswa('${s.nis}')" class="mt-1 text-[10px] font-semibold text-violet-700 hover:underline" title="Buat catatan otomatis untuk siswa ini saja">${catatanWalasKosong(s.catatanWalas) ? 'Buat otomatis' : 'Buat ulang otomatis'}</button>
             </td>
           </tr>
         `;
@@ -3853,7 +3854,7 @@
           <div class="p-4 bg-slate-50 border-b flex flex-wrap justify-between items-center gap-3">
             <div class="flex items-center gap-3">
               <label class="text-xs font-bold uppercase text-slate-500">Pilih Kelas:</label>
-              <select onchange="selectedKelas = this.value; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+              <select onchange="selectedKelas = this.value; pesanCatatanOtomatis = null; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
                 ${kelasOptions}
               </select>
             </div>
@@ -3864,11 +3865,20 @@
               <button onclick="resetWalasKelas()" class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="trash-2" class="w-4 h-4"></i> Reset Semua Data Walas
               </button>
+              <button onclick="bukaCatatanOtomatis()" class="px-3.5 py-2 bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Isi catatan wali kelas seluruh siswa kelas ini dari nilai, kehadiran, dan ekstrakurikuler">
+                <i data-lucide="sparkles" class="w-4 h-4"></i> Buat Catatan Otomatis
+              </button>
               <button onclick="simpanWalasKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="save" class="w-4 h-4"></i> Simpan Data Wali Kelas
               </button>
             </div>
           </div>
+          ${pesanCatatanOtomatis && pesanCatatanOtomatis.kelas === selectedKelas ? `
+          <div id="info-catatan-otomatis" class="mx-4 mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
+            Catatan otomatis dibuat untuk <b>${pesanCatatanOtomatis.dibuat} siswa</b>${pesanCatatanOtomatis.dilewati ? `, ${pesanCatatanOtomatis.dilewati} catatan yang sudah ditulis tidak diubah` : ''}.
+            ${pesanCatatanOtomatis.tanpaNilai ? `${pesanCatatanOtomatis.tanpaNilai} siswa belum punya nilai tersimpan, jadi catatannya belum memuat penilaian mapel.` : ''}
+            Periksa dan ubah bila perlu (kotak berwarna ungu), lalu tekan <b>Simpan Data Wali Kelas</b>.
+          </div>` : ''}
           <div class="overflow-x-auto">
             <table class="w-full text-sm text-left">
               <thead class="bg-blue-950 text-white text-xs uppercase">
@@ -3886,6 +3896,421 @@
           </div>
         </div>
       `;
+    }
+
+    // ==================== CATATAN WALI KELAS OTOMATIS ====================
+    // Diporting dari e-Rapor SMK (fitur "Buat Catatan Otomatis"), disesuaikan untuk SMP: tanpa PKL,
+    // mapel BK (layanan) tidak dihitung dalam rata-rata, penutup per tingkat VII/VIII/IX.
+    // Satu klik membuat catatan wali kelas untuk satu kelas, tanpa layanan AI luar (berbasis aturan + templat).
+    // Bahan: nilai akhir mapel (rata-rata, mapel terkuat/terlemah, di bawah KKM), ketidakhadiran
+    // (sakit, izin, tanpa keterangan), dan ekstrakurikuler + predikatnya. Variasi kalimat dipilih agar merata
+    // di satu kelas (kalimat yang paling jarang dipakai didahulukan). Hasil hanya mengisi kotak catatan;
+    // wali kelas tetap memeriksa lalu menekan "Simpan Data Wali Kelas".
+    const CATATAN_WALAS_BAWAAN = [
+      'Tetap semangat belajar dan jaga kedisiplinan.',
+      'Pertahankan prestasi belajarmu dan terus tingkatkan kedisiplinan.'
+    ];
+    const putaranCatatanOtomatis = {};
+    const nisCatatanOtomatis = new Set();
+    let pesanCatatanOtomatis = null;
+
+    function catatanWalasKosong(teks) {
+      const t = String(teks ?? '').replace(/\s+/g, ' ').trim();
+      return !t || t === '-' || t === '0' || CATATAN_WALAS_BAWAAN.includes(t);
+    }
+
+    function hashTeks(teks) {
+      let h = 2166136261;
+      for (const ch of String(teks)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+      return h >>> 0;
+    }
+
+    // Nama sapaan: kata pertama nama (huruf kapital di awal). Singkatan (M., MHD) dan "Muhammad"
+    // dilewati bila ada kata berikutnya, agar sapaan lebih wajar ("Ananda Rizki", bukan "Ananda M.").
+    function namaSapaanSiswa(nama) {
+      const kata = String(nama || '').replace(/[^A-Za-z.'\s-]/g, ' ').split(/\s+/).filter(Boolean);
+      const lewati = /^(M|MH|MHD|MOH|MOCH|MUH|MUHD|MUHAMMAD|MUHAMAD|MOHAMMAD|MOHAMAD|MOCHAMMAD|MOCHAMAD|MUCHAMMAD)\.?$/i;
+      let pilih = kata.find((k, i) => !(lewati.test(k) || /\.$/.test(k) || k.length <= 1) || i === kata.length - 1) || kata[0] || '';
+      pilih = pilih.replace(/\.$/, '');
+      return pilih.toLowerCase().replace(/(^|[-'])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    }
+
+    function daftarKalimat(list) {
+      if (list.length <= 1) return list.join('');
+      return list.slice(0, -1).join(', ') + ' dan ' + list[list.length - 1];
+    }
+
+    function predikatEkskul(ket) {
+      const t = String(ket || '').trim().toLowerCase();
+      if (!t || t === '-' || t === '0') return '';
+      if (/kurang|^d$|tidak aktif|jarang/.test(t)) return 'kurang';
+      if (/cukup|^c$/.test(t)) return 'cukup';
+      if (/sangat baik|amat baik|^a$|istimewa|sangat aktif|memuaskan|juara|teladan/.test(t)) return 'sangat baik';
+      if (/baik|^b$|aktif/.test(t)) return 'baik';
+      return '';
+    }
+
+    // Ringkasan seluruh komponen penilaian satu siswa (dipakai juga oleh pengujian).
+    // Mapel akademik saja (wajib, pilihan, muatan lokal), sama dengan jumlah/rata-rata di Leger; BK tidak dihitung.
+    function profilCatatanSiswa(s) {
+      ensureSiswaDefaults(s);
+      const st = getStrukturKurikulumSmp(s.kelas);
+      const nilai = [];
+      for (const mapel of [...st.wajib, ...st.pilihan, ...st.muatanLokal]) {
+        const data = s.nilaiMapel?.[mapel];
+        const na = nilaiAkhirTerisi(data);
+        if (na === null) continue;
+        const kkm = kkmCatatanMapel(s, mapel, data);
+        nilai.push({ mapel, nama: labelMapelCetak(mapel, s), na, kkm });
+      }
+      const rata = nilai.length ? nilai.reduce((t, n) => t + n.na, 0) / nilai.length : 0;
+      const urut = [...nilai].sort((a, b) => b.na - a.na || a.nama.localeCompare(b.nama));
+      const atas = urut.length ? urut[0].na : 0;
+      const kuat = urut.filter(n => n.na >= atas - 1 && n.na >= 75).slice(0, 2);
+      const bawahKkm = nilai.filter(n => n.na < n.kkm).sort((a, b) => a.na - b.na);
+      const terlemah = urut.length >= 3 ? urut[urut.length - 1] : null;
+      const ekskul = (Array.isArray(s.ekskul) ? s.ekskul : [])
+        .map(e => ({ nama: String(e?.nama ?? '').trim(), predikat: predikatEkskul(e?.ket) }))
+        .filter(e => e.nama && e.nama !== '-' && e.nama !== '0');
+      return {
+        nama: namaSapaanSiswa(s.nama),
+        tingkat: st.tingkat,
+        jumlahMapel: nilai.length, rata, kuat, bawahKkm,
+        selisih: urut.length ? atas - urut[urut.length - 1].na : 0,
+        terlemah,
+        sakit: angkaAbsensi(s.absensi?.sakit), izin: angkaAbsensi(s.absensi?.izin), alpa: angkaAbsensi(s.absensi?.alpa),
+        ekskul
+      };
+    }
+
+    // KKM mapel: dari pengaturan penilaian guru mapel yang terakhir menyimpan nilai kelas+mapel ini
+    // (pengaturanGuru di komponen nilai), lalu KKM yang tersimpan bersama nilai siswa (kktp), lalu 75.
+    function kkmCatatanMapel(s, mapel, data) {
+      const sah = v => Number(v) >= 1 && Number(v) <= 100;
+      const pemilik = pemilikPenilaian(s.kelas, mapel);
+      const kkmGuru = pemilik?.pengaturan?.config?.kkm;
+      if (sah(kkmGuru)) return Number(kkmGuru);
+      if (sah(data?.kktp)) return Number(data.kktp);
+      return 75;
+    }
+
+    function levelAkademik(p) {
+      if (!p.jumlahMapel) return 'kosong';
+      const r = p.rata;
+      if (r >= 90 && !p.bawahKkm.length) return 'istimewa';
+      if (r >= 85 && p.bawahKkm.length <= 1) return 'sangatBaik';
+      if (r >= 78) return 'baik';
+      if (r >= 70) return 'cukup';
+      return 'perlu';
+    }
+
+    const TEMPLAT_CATATAN = {
+      pembuka: {
+        istimewa: [
+          'Selamat, Ananda {nama}! Hasil belajar semester ini sangat istimewa dengan rata-rata nilai {rata}.',
+          'Ananda {nama} meraih prestasi belajar yang istimewa pada semester ini dan konsisten unggul di hampir semua mata pelajaran.',
+          'Prestasi belajar Ananda {nama} semester ini sangat membanggakan, dengan capaian tinggi yang merata di seluruh mata pelajaran.',
+          'Luar biasa, Ananda {nama}. Ketekunan belajarmu membuahkan hasil yang istimewa dengan rata-rata {rata}.'
+        ],
+        sangatBaik: [
+          'Ananda {nama} menunjukkan hasil belajar yang sangat baik pada semester ini dengan rata-rata nilai {rata}.',
+          'Selamat, Ananda {nama}. Capaian belajarmu semester ini tergolong sangat baik.',
+          'Hasil belajar Ananda {nama} pada semester ini sangat baik dan mencerminkan kesungguhan dalam belajar.',
+          'Ananda {nama} telah menunjukkan kemampuan akademik yang sangat baik selama semester ini.'
+        ],
+        baik: [
+          'Ananda {nama} menunjukkan hasil belajar yang baik pada semester ini dengan rata-rata nilai {rata}.',
+          'Secara umum, capaian belajar Ananda {nama} pada semester ini sudah baik.',
+          'Ananda {nama} telah mengikuti pembelajaran dengan baik dan memperoleh hasil yang memuaskan.',
+          'Hasil belajar Ananda {nama} semester ini baik dan menunjukkan perkembangan yang positif.'
+        ],
+        cukup: [
+          'Ananda {nama} telah berusaha mengikuti pembelajaran dengan cukup baik pada semester ini.',
+          'Capaian belajar Ananda {nama} pada semester ini cukup baik, dengan rata-rata nilai {rata}.',
+          'Ananda {nama} menunjukkan hasil belajar yang cukup dan masih dapat berkembang lebih jauh.',
+          'Secara umum, hasil belajar Ananda {nama} semester ini sudah cukup baik.'
+        ],
+        perlu: [
+          'Ananda {nama} telah mengikuti pembelajaran semester ini, namun hasil belajarnya masih perlu ditingkatkan.',
+          'Capaian belajar Ananda {nama} pada semester ini belum optimal dan masih dapat ditingkatkan.',
+          'Ananda {nama} memiliki potensi untuk berkembang, meskipun hasil belajar semester ini belum maksimal.',
+          'Hasil belajar Ananda {nama} semester ini masih perlu mendapat perhatian lebih dari Ananda dan orang tua.'
+        ],
+        kosong: [
+          'Ananda {nama} telah mengikuti kegiatan pembelajaran pada semester ini.',
+          'Ananda {nama} telah menjalani kegiatan belajar di kelas selama semester ini.',
+          'Selama semester ini, Ananda {nama} telah mengikuti rangkaian kegiatan pembelajaran di sekolah.'
+        ]
+      },
+      kuat: [
+        'Capaian yang paling menonjol terlihat pada {kuat}.',
+        'Kemampuan terbaikmu tampak pada mata pelajaran {kuat}.',
+        'Prestasi tertinggi diraih pada {kuat}; capaian ini patut dibanggakan.',
+        'Ananda sangat menguasai {kuat}; kembangkan terus potensi ini.'
+      ],
+      remedial: [
+        'Ananda masih perlu memperbaiki nilai {lemah} agar mencapai ketuntasan minimal.',
+        'Nilai {lemah} belum memenuhi KKM, sehingga Ananda perlu mengikuti perbaikan dengan sungguh-sungguh.',
+        'Perhatian lebih perlu diberikan pada {lemah} yang capaiannya belum tuntas.',
+        'Tingkatkan usaha belajar pada {lemah} agar nilainya dapat mencapai KKM.'
+      ],
+      remedialBanyak: [
+        'Masih ada {jumlah} mata pelajaran yang belum tuntas, terutama {lemah}; jadwalkan waktu belajar yang teratur dan jangan ragu bertanya kepada guru.',
+        'Sebanyak {jumlah} mata pelajaran belum memenuhi KKM, di antaranya {lemah}, sehingga Ananda perlu belajar lebih tekun dengan pendampingan orang tua.',
+        'Ananda perlu menuntaskan {jumlah} mata pelajaran yang masih di bawah KKM, khususnya {lemah}, melalui program perbaikan.'
+      ],
+      merata: [
+        'Tingkatkan lagi capaian pada {lemah} agar hasil belajar semakin merata.',
+        'Mata pelajaran {lemah} masih dapat ditingkatkan agar prestasimu semakin seimbang.',
+        'Berikan perhatian lebih pada {lemah} supaya hasilnya setara dengan mata pelajaran lain.'
+      ],
+      absen: {
+        sempurna: [
+          'Kehadiran Ananda sangat baik tanpa ketidakhadiran selama semester ini, mencerminkan kedisiplinan yang patut dicontoh.',
+          'Ananda selalu hadir sepanjang semester ini, sebuah wujud kedisiplinan yang membanggakan.',
+          'Kedisiplinan Ananda dalam kehadiran sangat baik; pertahankan sikap ini.',
+          'Catatan kehadiran Ananda penuh tanpa absen, teruslah menjaga kedisiplinan ini.'
+        ],
+        ringan: [
+          'Kehadiran Ananda sudah baik; tetap jaga kesehatan dan kedisiplinan agar pembelajaran tidak terlewat.',
+          'Tingkat kehadiran Ananda baik, semoga dapat terus dipertahankan pada semester berikutnya.',
+          'Kehadiran Ananda tergolong baik dan perlu terus dijaga.'
+        ],
+        sakit: [
+          'Ananda tercatat {sakit} hari tidak hadir karena sakit; semoga senantiasa sehat agar dapat mengikuti pembelajaran secara penuh.',
+          'Jaga kesehatan dengan baik, karena ketidakhadiran akibat sakit ({sakit} hari) dapat membuat Ananda tertinggal materi.',
+          'Semoga Ananda selalu diberi kesehatan; ketidakhadiran karena sakit selama {sakit} hari hendaknya diimbangi dengan mengejar materi yang terlewat.'
+        ],
+        izin: [
+          'Ketidakhadiran karena izin cukup banyak ({izin} hari), sehingga diharapkan dapat dikurangi agar Ananda tidak tertinggal materi.',
+          'Ananda tercatat {izin} hari izin; usahakan untuk lebih sering hadir agar pembelajaran tetap optimal.',
+          'Kurangi ketidakhadiran karena izin ({izin} hari) agar Ananda dapat mengikuti seluruh kegiatan belajar.'
+        ],
+        alpaRingan: [
+          'Masih terdapat {alpa} hari tidak hadir tanpa keterangan, sehingga kedisiplinan kehadiran perlu ditingkatkan.',
+          'Perhatikan kedisiplinan kehadiran karena masih ada {alpa} hari tanpa keterangan.',
+          'Ananda diharapkan tidak lagi absen tanpa keterangan seperti yang tercatat sebanyak {alpa} hari pada semester ini.'
+        ],
+        alpaBerat: [
+          'Tercatat {alpa} hari tidak hadir tanpa keterangan; kedisiplinan kehadiran perlu menjadi perhatian utama, dan orang tua diharapkan turut memantau.',
+          'Ketidakhadiran tanpa keterangan sebanyak {alpa} hari perlu segera diperbaiki dengan dukungan dan pengawasan orang tua.',
+          'Kehadiran Ananda perlu ditingkatkan secara serius karena terdapat {alpa} hari tanpa keterangan; mohon kerja sama orang tua untuk memantaunya.'
+        ]
+      },
+      ekskul: {
+        'sangat baik': [
+          'Keaktifan Ananda dalam {ekskul} sangat baik dan patut dipertahankan.',
+          'Ananda berprestasi sangat baik dalam kegiatan {ekskul}; teruslah mengembangkan bakat tersebut.',
+          'Partisipasi Ananda di {ekskul} sangat membanggakan dan menunjukkan jiwa kepemimpinan yang baik.'
+        ],
+        baik: [
+          'Ananda juga aktif mengikuti {ekskul}; teruslah mengembangkan minat dan karakter melalui kegiatan tersebut.',
+          'Keikutsertaan Ananda dalam {ekskul} sudah baik dan dapat terus ditingkatkan.',
+          'Pertahankan keaktifanmu dalam {ekskul} sebagai sarana mengembangkan diri.'
+        ],
+        cukup: [
+          'Partisipasi Ananda dalam {ekskul} perlu lebih ditingkatkan agar manfaatnya terasa optimal.',
+          'Ananda diharapkan lebih aktif lagi dalam kegiatan {ekskul}.',
+          'Tingkatkan keterlibatanmu dalam {ekskul} untuk mengasah keterampilan dan kerja sama.'
+        ],
+        tidakAda: [
+          'Ananda dianjurkan mengikuti kegiatan ekstrakurikuler untuk mengembangkan minat, bakat, dan kepemimpinan.',
+          'Cobalah bergabung dalam kegiatan ekstrakurikuler sebagai sarana mengembangkan diri di luar kelas.',
+          'Kegiatan ekstrakurikuler dapat menjadi wadah yang baik bagi Ananda untuk menyalurkan bakat dan minat.'
+        ]
+      },
+      penutup: {
+        tinggi: [
+          'Pertahankan prestasi ini dan teruslah berkembang.',
+          'Terus jaga semangat belajar dan raih prestasi yang lebih tinggi.',
+          'Semoga prestasi ini menjadi motivasi untuk terus berkarya.',
+          'Teruslah menjadi teladan bagi teman-temanmu.'
+        ],
+        sedang: [
+          'Tingkatkan terus semangat belajarmu, Ananda pasti mampu meraih hasil yang lebih baik.',
+          'Dengan belajar lebih tekun, hasil yang lebih baik pasti dapat diraih.',
+          'Tetap semangat dan terus kembangkan kemampuanmu.',
+          'Jadikan semester berikutnya lebih baik lagi dengan belajar yang teratur.'
+        ],
+        rendah: [
+          'Dengan ketekunan dan dukungan orang tua, Ananda pasti mampu meraih hasil yang lebih baik.',
+          'Jangan berkecil hati; dengan belajar yang tekun dan teratur, Ananda dapat memperbaiki hasil belajar.',
+          'Mari tingkatkan semangat belajar; wali kelas dan guru siap membantu Ananda.',
+          'Bimbingan orang tua di rumah sangat diharapkan agar Ananda dapat meraih hasil yang lebih baik.'
+        ],
+        IX: [
+          'Persiapkan diri dengan baik untuk menghadapi asesmen akhir dan melanjutkan ke jenjang SMA/SMK.',
+          'Manfaatkan sisa masa belajar di SMP untuk mempersiapkan diri melanjutkan pendidikan.'
+        ],
+        VII: [
+          'Teruslah beradaptasi dan bersemangat di lingkungan SMP.',
+          'Jadikan awal masa SMP ini sebagai fondasi yang kuat untuk prestasi berikutnya.'
+        ]
+      }
+    };
+
+    // Pemilih variasi: dahulukan kalimat yang paling jarang dipakai di kelas ini,
+    // dengan urutan acak tetap (berdasarkan NIS dan putaran), agar kalimat tersebar merata.
+    function buatPemilihVariasi() {
+      const pakai = new Map();
+      return (opsi, slot, benih) => {
+        const hitung = opsi.map((_, i) => pakai.get(`${slot}#${i}`) || 0);
+        const min = Math.min(...hitung);
+        const kandidat = opsi.map((_, i) => i).filter(i => hitung[i] === min);
+        const i = kandidat[hashTeks(`${benih}|${slot}`) % kandidat.length];
+        pakai.set(`${slot}#${i}`, hitung[i] + 1);
+        return opsi[i];
+      };
+    }
+
+    function isiTemplat(teks, data) {
+      return teks.replace(/\{(\w+)\}/g, (_, k) => data[k] ?? '');
+    }
+
+    function susunCatatanWalas(s, pilih, putaran = 0) {
+      const p = profilCatatanSiswa(s);
+      const benih = `${s.nis}|${putaran}`;
+      const T = TEMPLAT_CATATAN;
+      const level = levelAkademik(p);
+      const data = {
+        nama: p.nama || 'siswa',
+        rata: fmtAngka(Math.round(p.rata * 10) / 10),
+        kuat: daftarKalimat(p.kuat.map(n => n.nama)),
+        lemah: daftarKalimat(p.bawahKkm.slice(0, 2).map(n => n.nama)),
+        jumlah: p.bawahKkm.length,
+        sakit: p.sakit, izin: p.izin, alpa: p.alpa
+      };
+      const bagian = [];
+      bagian.push({ jenis: 'buka', teks: isiTemplat(pilih(T.pembuka[level], `buka-${level}`, benih), data) });
+      if (p.kuat.length && level !== 'perlu' && p.jumlahMapel >= 3) bagian.push({ jenis: 'kuat', teks: isiTemplat(pilih(T.kuat, 'kuat', benih), data) });
+
+      if (p.bawahKkm.length >= 3) bagian.push({ jenis: 'saran', teks: isiTemplat(pilih(T.remedialBanyak, 'remBanyak', benih), data) });
+      else if (p.bawahKkm.length) bagian.push({ jenis: 'saran', teks: isiTemplat(pilih(T.remedial, 'rem', benih), data) });
+      else if (p.terlemah && p.selisih >= 12 && !p.kuat.some(n => n.mapel === p.terlemah.mapel)) {
+        bagian.push({ jenis: 'merata', teks: isiTemplat(pilih(T.merata, 'merata', benih), { ...data, lemah: p.terlemah.nama }) });
+      }
+
+      let absen;
+      if (p.alpa >= 3) absen = pilih(T.absen.alpaBerat, 'alpaB', benih);
+      else if (p.alpa >= 1) absen = pilih(T.absen.alpaRingan, 'alpaR', benih);
+      else if (p.sakit >= 4 && p.sakit >= p.izin) absen = pilih(T.absen.sakit, 'sakit', benih);
+      else if (p.izin >= 4) absen = pilih(T.absen.izin, 'izin', benih);
+      else if (p.sakit + p.izin === 0) absen = pilih(T.absen.sempurna, 'hadir', benih);
+      else absen = pilih(T.absen.ringan, 'ringan', benih);
+      const kalimatAbsen = [{ jenis: 'absen', teks: isiTemplat(absen, data) }];
+
+      const kegiatan = [];
+      if (p.ekskul.length) {
+        const urutPred = ['sangat baik', 'baik', '', 'cukup', 'kurang'];
+        const utama = [...p.ekskul].sort((a, b) => urutPred.indexOf(a.predikat) - urutPred.indexOf(b.predikat));
+        const pred = utama[0].predikat;
+        const kunci = pred === 'sangat baik' ? 'sangat baik' : (pred === 'cukup' || pred === 'kurang') ? 'cukup' : 'baik';
+        const namaEkskul = daftarKalimat(p.ekskul.slice(0, 2).map(e => e.nama));
+        kegiatan.push({ jenis: 'ekskul', teks: isiTemplat(pilih(T.ekskul[kunci], `eks-${kunci}`, benih), { ...data, ekskul: namaEkskul }) });
+      } else {
+        kegiatan.push({ jenis: 'ekskulAjak', teks: pilih(T.ekskul.tidakAda, 'eks-tidak', benih) });
+      }
+
+      // Urutan kehadiran dan kegiatan diselang-seling antarsiswa.
+      if (hashTeks(`${benih}|urut`) % 2) bagian.push(...kalimatAbsen, ...kegiatan);
+      else bagian.push(...kegiatan, ...kalimatAbsen);
+
+      const penutupLevel = ['istimewa', 'sangatBaik'].includes(level) ? 'tinggi'
+        : (level === 'perlu' || p.bawahKkm.length >= 3 || p.alpa >= 3) ? 'rendah' : 'sedang';
+      const opsiPenutup = [...T.penutup[penutupLevel], ...(T.penutup[p.tingkat] || [])];
+      bagian.push({ jenis: 'tutup', teks: pilih(opsiPenutup, `tutup-${penutupLevel}-${p.tingkat}`, benih) });
+
+      // Panjang wajar untuk kotak catatan rapor: kalimat pelengkap dibuang lebih dulu bila terlalu panjang.
+      const BATAS = 520;
+      const panjang = () => bagian.map(b => b.teks).join(' ').length;
+      for (const jenis of ['tutup', 'ekskulAjak', 'merata', 'kuat']) {
+        if (panjang() <= BATAS) break;
+        const i = bagian.findIndex(b => b.jenis === jenis);
+        if (i >= 0) bagian.splice(i, 1);
+      }
+      return bagian.map(b => b.teks).join(' ');
+    }
+
+    // Membuat catatan untuk siswa di kelas terpilih. mode 'kosong' hanya mengisi catatan yang kosong
+    // (atau masih kalimat bawaan aplikasi); mode 'semua' menimpa semua catatan.
+    function buatCatatanWalasKelas(mode = 'kosong', daftarNis = null) {
+      if (!bolehKelasWalas(selectedKelas)) return { dibuat: 0, dilewati: 0, tanpaNilai: 0, total: 0 };
+      const siswaList = getFilteredSiswa().filter(s => !daftarNis || daftarNis.includes(String(s.nis)));
+      const kunciKelas = String(selectedKelas);
+      putaranCatatanOtomatis[kunciKelas] = (putaranCatatanOtomatis[kunciKelas] || 0) + 1;
+      const pilih = buatPemilihVariasi();
+      let dibuat = 0, dilewati = 0, tanpaNilai = 0;
+      siswaList.forEach(s => {
+        ensureSiswaDefaults(s);
+        if (mode !== 'semua' && !catatanWalasKosong(s.catatanWalas)) { dilewati++; return; }
+        s.catatanWalas = susunCatatanWalas(s, pilih, putaranCatatanOtomatis[kunciKelas]);
+        nisCatatanOtomatis.add(String(s.nis));
+        dibuat++;
+        if (!profilCatatanSiswa(s).jumlahMapel) tanpaNilai++;
+      });
+      return { dibuat, dilewati, tanpaNilai, total: siswaList.length };
+    }
+
+    function bukaCatatanOtomatis() {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const siswaList = getFilteredSiswa();
+      if (!siswaList.length) { alert('Belum ada siswa di kelas ini.'); return; }
+      const kosong = siswaList.filter(s => catatanWalasKosong(s.catatanWalas)).length;
+      const terisi = siswaList.length - kosong;
+      document.getElementById('modal-catatan-otomatis')?.remove();
+      const wadah = document.createElement('div');
+      wadah.id = 'modal-catatan-otomatis';
+      wadah.className = 'no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4';
+      wadah.innerHTML = `
+        <div class="w-full max-w-lg rounded-xl bg-white shadow-xl border border-slate-200">
+          <div class="p-4 border-b">
+            <h3 class="font-bold text-slate-800">Buat Catatan Wali Kelas Otomatis</h3>
+            <p class="text-xs text-slate-500 mt-1">Kelas ${escHtml(selectedKelas)} · ${siswaList.length} siswa</p>
+          </div>
+          <div class="p-4 space-y-3 text-sm text-slate-700">
+            <p class="text-xs leading-relaxed">Catatan disusun dari nilai akhir mapel (rata-rata, mapel terkuat, mapel di bawah KKM), ketidakhadiran, dan ekstrakurikuler beserta predikatnya. Kalimat dibuat bervariasi antarsiswa. Isi data ketidakhadiran dan ekstrakurikuler terlebih dahulu agar catatan lebih tepat.</p>
+            <label class="flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer">
+              <input type="radio" name="mode-catatan-otomatis" value="kosong" ${kosong ? 'checked' : ''} ${kosong ? '' : 'disabled'} class="mt-1">
+              <span><b>Isi yang masih kosong saja</b> (${kosong} siswa)<br><span class="text-xs text-slate-500">Termasuk catatan yang masih berupa kalimat bawaan aplikasi. ${terisi} catatan yang sudah ditulis tidak diubah.</span></span>
+            </label>
+            <label class="flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer">
+              <input type="radio" name="mode-catatan-otomatis" value="semua" ${kosong ? '' : 'checked'} class="mt-1">
+              <span><b>Timpa semua catatan</b> (${siswaList.length} siswa)<br><span class="text-xs text-rose-600">Catatan yang sudah ditulis akan diganti. Pilih ini juga untuk mendapatkan variasi kalimat lain.</span></span>
+            </label>
+            <p class="text-xs text-slate-500">Hasil belum tersimpan. Periksa dan ubah bila perlu, lalu tekan <b>Simpan Data Wali Kelas</b>.</p>
+          </div>
+          <div class="p-4 border-t flex justify-end gap-2">
+            <button type="button" onclick="document.getElementById('modal-catatan-otomatis').remove()" class="px-3.5 py-2 border rounded-lg text-xs font-semibold text-slate-600">Batal</button>
+            <button type="button" onclick="jalankanCatatanOtomatis()" class="px-4 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-lg text-xs font-semibold">Buat Catatan</button>
+          </div>
+        </div>`;
+      document.body.appendChild(wadah);
+    }
+
+    function jalankanCatatanOtomatis() {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const pilihan = document.querySelector('input[name="mode-catatan-otomatis"]:checked');
+      const mode = pilihan ? pilihan.value : 'kosong';
+      const siswaList = getFilteredSiswa();
+      const terisi = siswaList.filter(s => !catatanWalasKosong(s.catatanWalas)).length;
+      if (mode === 'semua' && terisi &&
+          !confirm(`${terisi} catatan wali kelas yang sudah ditulis di kelas ${selectedKelas} akan diganti dengan catatan otomatis. Lanjutkan?`)) return;
+      document.getElementById('modal-catatan-otomatis')?.remove();
+      const hasil = buatCatatanWalasKelas(mode);
+      pesanCatatanOtomatis = { kelas: selectedKelas, ...hasil };
+      renderWalasInput(document.getElementById('main-content'));
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    }
+
+    function buatUlangCatatanSiswa(nis) {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const s = getFilteredSiswa().find(x => String(x.nis) === String(nis));
+      if (!s) return;
+      if (!catatanWalasKosong(s.catatanWalas) && !nisCatatanOtomatis.has(String(nis)) &&
+          !confirm(`Ganti catatan wali kelas ${s.nama} dengan catatan otomatis?`)) return;
+      buatCatatanWalasKelas('semua', [String(nis)]);
+      renderWalasInput(document.getElementById('main-content'));
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
     }
 
     function updateWalasField(nis, field, val) {
@@ -3986,6 +4411,15 @@
       try {
         const res = await callGasPost({ action: "saveWalas", items });
         setSyncBadge('online', 'Data Walas Tersimpan');
+        // Catatan otomatis yang sudah tersimpan tidak lagi ditandai ungu.
+        if (res && String(res.status || '').toLowerCase() !== 'error') {
+          siswaList.forEach(s => nisCatatanOtomatis.delete(String(s.nis)));
+          if (pesanCatatanOtomatis?.kelas === selectedKelas) pesanCatatanOtomatis = null;
+        }
+        if (currentTab === 'walas-input') {
+          renderWalasInput(document.getElementById('main-content'));
+          if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+        }
         alert(res.message || "Data wali kelas berhasil disimpan!");
       } catch (err) {
         setSyncBadge('local', 'Gagal Simpan');
