@@ -60,8 +60,11 @@ function gas(body) {
       });
       return { status: 'ok', message: 'ok' };
     case 'saveTpScope': {
-      const sama = t => t.teacher_key === body.teacher_key && t.kelas === body.kelas && t.mapel === body.mapel;
-      db.tp = db.tp.filter(t => !sama(t)).concat(body.items.map((teks, i) => ({ id_tp: 'TP' + (i + 1), mapel: body.mapel, deskripsi_tp: teks, teacher_key: body.teacher_key, kelas: body.kelas })));
+      // Seperti Apps Script asli: kolom kelas disimpan huruf besar, teacher_key huruf kecil
+      // (terlihat di database: arsip semester tersimpan dengan kelas "2026/2027 GANJIL").
+      const kelas = String(body.kelas || '').toUpperCase(), guru = String(body.teacher_key || '').toLowerCase();
+      const sama = t => t.teacher_key === guru && t.kelas === kelas && t.mapel === body.mapel;
+      db.tp = db.tp.filter(t => !sama(t)).concat(body.items.map((teks, i) => ({ id_tp: 'TP' + (i + 1), mapel: body.mapel, deskripsi_tp: teks, teacher_key: guru, kelas })));
       return { status: 'ok' };
     }
     default: return { status: 'error', message: 'aksi tidak dikenal ' + body.action };

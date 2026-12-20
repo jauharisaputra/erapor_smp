@@ -722,10 +722,15 @@
     let semesterDataDimuat = SEMESTER_DASAR;
     function semesterAktif() { const { tahun, semester } = getSemesterInfo(); return `${tahun} ${semester}`; }
     function semesterDasarAktif() { return semesterAktif() === SEMESTER_DASAR; }
+    // Nama semester baku "2026/2027 Ganjil", walau Apps Script mengubah huruf besar/kecilnya.
+    function kanonSemester(teks) {
+      const m = String(teks ?? '').trim().match(/^(\d{4}\/\d{4})\s+(ganjil|genap)$/i);
+      return m ? `${m[1]} ${m[2].toLowerCase() === 'ganjil' ? 'Ganjil' : 'Genap'}` : String(teks ?? '').trim().replace(/\s+/g, ' ');
+    }
     function pecahKunciSemester(kunci) {
       const t = String(kunci ?? '').trim();
       const m = t.match(POLA_PENANDA_SEMESTER);
-      return m ? { kunci: m[1].trim(), nis: m[1].trim(), semester: m[2].replace(/\s+/g, ' ') } : { kunci: t, nis: t, semester: SEMESTER_DASAR };
+      return m ? { kunci: m[1].trim(), nis: m[1].trim(), semester: kanonSemester(m[2]) } : { kunci: t, nis: t, semester: SEMESTER_DASAR };
     }
     const pecahNisSemester = pecahKunciSemester;
     function tandaiSemester(kunci, sem = semesterAktif()) {
@@ -1530,11 +1535,13 @@
       PEMUAT_BARIS_KHUSUS.forEach(fn => { try { fn(); } catch (e) { console.warn('Pengaturan bersama:', e); } });
     }
 
+    function kunciBarisKhusus(kelas) { return String(kelas || '').trim().replace(/\s+/g, ' ').toUpperCase(); }
     function lingkupBarisKhusus(mapel) {
       const hasil = {};
       barisKhususTp.forEach(t => {
         if (t.mapel !== mapel || String(t.teacherKey || '').trim().toLowerCase() !== GURU_BARIS_KHUSUS) return;
-        const kunci = String(t.kelas || '');
+        // Apps Script menyimpan kolom kelas dalam huruf besar, jadi kunci dibandingkan dalam huruf besar.
+        const kunci = kunciBarisKhusus(t.kelas);
         (hasil[kunci] = hasil[kunci] || []).push(t.teks);
       });
       return hasil;
@@ -1555,7 +1562,7 @@
     }
 
     function bacaBarisKhusus(mapel, kelas = '') {
-      return rakitBarisKhusus(lingkupBarisKhusus(mapel)[String(kelas || '')]);
+      return rakitBarisKhusus(lingkupBarisKhusus(mapel)[kunciBarisKhusus(kelas)]);
     }
 
     function semuaBarisKhusus(mapel) {
@@ -6384,13 +6391,15 @@
       const potongan = {};
       (barisTp || []).forEach(t => {
         if (!t || String(t.mapel || '') !== MAPEL_ARSIP_SEMESTER || String(t.teacher_key || '').trim().toLowerCase() !== GURU_BARIS_KHUSUS) return;
-        (potongan[String(t.kelas || '')] = potongan[String(t.kelas || '')] || []).push(String(t.deskripsi_tp ?? ''));
+        // Apps Script menyimpan kolom kelas dalam huruf besar ("2026/2027 GANJIL"), jadi kuncinya dibakukan.
+        const kunci = kanonSemester(t.kelas);
+        (potongan[kunci] = potongan[kunci] || []).push(String(t.deskripsi_tp ?? ''));
       });
       const hasil = new Map();
       Object.entries(potongan).forEach(([semester, isi]) => {
         const d = rakitBarisKhusus(isi);
         const oleh = String(d?.oleh || '').trim().toLowerCase();
-        if (!d || d.v !== 1 || d.semester !== semester || !Array.isArray(d.siswa) || !admin.has(oleh)) return;
+        if (!d || d.v !== 1 || kanonSemester(d.semester) !== semester || !Array.isArray(d.siswa) || !admin.has(oleh)) return;
         const siswa = d.siswa.filter(Array.isArray)
           .map(([nis, nisn, nama, kelas]) => ({ nis: String(nis ?? '').trim(), nisn: String(nisn ?? ''), nama: String(nama ?? ''), kelas: String(kelas ?? '') }))
           .filter(s => s.nis);
