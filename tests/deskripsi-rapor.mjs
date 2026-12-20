@@ -303,9 +303,15 @@ assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabl
   assert.equal((cetak.match(/class="rapor-sheet rapor-hal-nilai /g) || []).length, 1);
   assert.equal((cetak.match(/class="rapor-sheet rapor-lanjutan /g) || []).length, 1);
   assert.ok(cetak.indexOf("rapor-hal-nilai") < cetak.indexOf("rapor-lanjutan"));
-  const penutup = cetak.indexOf('<div class="rapor-penutup">');
-  assert.ok(penutup > cetak.indexOf("rapor-bk") && penutup < cetak.indexOf("Lanjutan Rapor"));
-  assert.ok(cetak.indexOf("Lanjutan Rapor") < cetak.indexOf("B. EKSTRAKURIKULER"));
+  // Bagian rapor disusun dari potongan (htmlBk, htmlKopLanjutan, htmlEkskul, ...) yang juga dipakai menu
+  // Atur Halaman Cetak; urutan di templat rapor bawaan tetap sama.
+  assert.match(cetak, /const htmlBk = `<div class="rapor-bk">/);
+  assert.match(cetak, /const htmlKopLanjutan = `[^`]*Lanjutan Rapor/);
+  assert.match(cetak, /const htmlEkskul = `[^]*?B\. EKSTRAKURIKULER/);
+  const templat = cetak.slice(cetak.indexOf("const halamanNilaiHtml = `"));
+  const penutup = templat.indexOf('<div class="rapor-penutup">');
+  assert.ok(penutup > templat.indexOf("${htmlBk}") && penutup < templat.indexOf("${htmlKopLanjutan}"));
+  assert.ok(templat.indexOf("${htmlKopLanjutan}") < templat.indexOf("${htmlEkskul}"));
 }
 
 // 14b. Pengaturan penilaian: kosong (0) bila guru belum pernah mengisi; nilai tidak bisa diinput,
@@ -327,7 +333,8 @@ assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabl
   assert.match(cfgFn, /Object\.keys\(drafNilai\[scope\] \|\| \{\}\)\.length/);
   assert.match(ambilFungsi("getTpListForScope"), /if \(!\(Number\(cfg\.jumlahTp\) >= 1\)\) return \[\];/);
   const render = ambilFungsi("renderInputNilai");
-  assert.match(render, /const pengajarAktif = namaPengatur;/);
+  // Guru yang ditetapkan admin (menu Atur Guru Pengampu) didahulukan; tanpa penetapan tetap guru penyimpan nilai.
+  assert.match(render, /const pengajarAktif = (namaDitetapkan\.length \? escHtml\(namaDitetapkan\.join\(', '\)\) : )?namaPengatur;/);
   assert.match(render, /\$\{pengajarAktif\}/);
   assert.doesNotMatch(render, /Pengajar Aktif<\/span>\s*<span class="font-semibold text-blue-900">\$\{currentUser/);
   // Konfigurasi lokal tanpa revisi (isian bawaan lama) dibuang saat aplikasi dimuat.
