@@ -4838,6 +4838,11 @@
 
           ${GAS_WEB_APP_URL ? `<p class="mt-3 text-xs text-slate-600" data-sumber-nilai-rapor>Nilai akhir di rapor diambil dari nilai yang sudah disimpan guru ke Google Sheets${syncTerakhirMs ? `, dimuat ${escHtml(new Date(syncTerakhirMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB` : ''}; draf yang belum disimpan tidak ikut tercetak. Jika guru baru saja menekan Simpan Nilai, tekan Muat Ulang Nilai sebelum mencetak.</p>` : ''}
 
+          <div class="no-print mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 flex items-start gap-2" data-catatan-setelan-cetak>
+            <i data-lucide="info" class="w-4 h-4 mt-0.5 shrink-0 text-amber-700"></i>
+            <span><b>Setelan jendela cetak Chrome:</b> Ukuran kertas <b>A4</b>, Halaman per lembar <b>1</b>, Margin <b>Default</b>, Skala <b>Default (100)</b>. Skala dan margin ada di <b>Setelan lainnya</b>. Chrome mengingat setelan terakhir, jadi kalau hasil cetak tiba-tiba kecil atau hanya mengisi sebagian kertas, periksa Skala dulu.</span>
+          </div>
+
           ${isK10 ? `
           <div class="mt-3 px-3 py-2 bg-indigo-50/80 border border-indigo-200 rounded-lg text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
             <span><b>Khusus Kelas VII:</b> Rapor otomatis dilengkapi <b>Halaman Sampul (Logo Yayasan Filadelfia)</b> dan <b>Halaman Identitas / Biodata Peserta Didik + Pas Foto 3x4</b> di bagian awal.</span>
