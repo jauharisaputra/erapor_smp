@@ -927,7 +927,7 @@
         if (!saved || typeof saved !== 'object') return;
         const want = f => !onlyFields || onlyFields.includes(f);
         if (!onlyFields) {
-          if (Array.isArray(saved.tpList)) db.tpList = saved.tpList.map(t => ({ ...t, mapel: am(t.mapel) }));
+          if (Array.isArray(saved.tpList)) db.tpList = saved.tpList.filter(t => !adalahBarisKhusus(t)).map(t => ({ ...t, mapel: am(t.mapel) }));
           if (Array.isArray(saved.users) && saved.users.length) db.users = saved.users;
         }
         const map = saved.siswa || {};
@@ -1180,6 +1180,84 @@
       return proses;
     }
 
+    // ==================== PENGATURAN BERSAMA DI TAB TP (BARIS KHUSUS) ====================
+    // Pengaturan yang harus sama di semua laptop (TTD kepala sekolah, Atur Halaman Cetak, Atur Guru Pengampu, dll.)
+    // disimpan di tab TP sebagai lingkup khusus lewat aksi saveTpScope yang sudah ada (tanpa ubah Apps Script):
+    // teacher_key "__erapor__", mapel "__erapor_<nama>_v1__", kelas = kunci lingkup (boleh kosong).
+    // Isinya JSON, dipecah per 40.000 karakter (satu sel Sheets maks. 50.000). Simpan ulang mengganti isi lingkup itu.
+    // Baris khusus tidak pernah masuk daftar TP guru (db.tpList).
+    const GURU_BARIS_KHUSUS = '__erapor__';
+    const AWALAN_BARIS_KHUSUS = '__erapor_';
+    const POTONG_BARIS_KHUSUS = 40000;
+    let barisKhususTp = [];
+    let barisKhususDimuat = false;
+
+    function adalahBarisKhusus(t) {
+      return String((t && t.mapel) || '').startsWith(AWALAN_BARIS_KHUSUS);
+    }
+
+    // Fitur yang memakai baris khusus mendaftarkan fungsi pemuat di sini; dipanggil setiap selesai memuat dari Sheets.
+    const PEMUAT_BARIS_KHUSUS = [];
+    function jalankanPemuatBarisKhusus() {
+      PEMUAT_BARIS_KHUSUS.forEach(fn => { try { fn(); } catch (e) { console.warn('Pengaturan bersama:', e); } });
+    }
+
+    function lingkupBarisKhusus(mapel) {
+      const hasil = {};
+      barisKhususTp.forEach(t => {
+        if (t.mapel !== mapel || String(t.teacherKey || '').trim().toLowerCase() !== GURU_BARIS_KHUSUS) return;
+        const kunci = String(t.kelas || '');
+        (hasil[kunci] = hasil[kunci] || []).push(t.teks);
+      });
+      return hasil;
+    }
+
+    // Potongan ditulis "i/n|isi" agar bisa disusun ulang walau urutan baris di Sheets berubah.
+    function rakitBarisKhusus(potongan) {
+      const bagian = [];
+      let jumlah = 0;
+      for (const teks of potongan || []) {
+        const m = String(teks || '').match(/^(\d+)\/(\d+)\|([\s\S]*)$/);
+        if (!m) return null;
+        jumlah = Number(m[2]);
+        bagian[Number(m[1])] = m[3];
+      }
+      if (!jumlah || bagian.length !== jumlah || bagian.some(x => x === undefined)) return null;
+      try { return JSON.parse(bagian.join('')); } catch (_) { return null; }
+    }
+
+    function bacaBarisKhusus(mapel, kelas = '') {
+      return rakitBarisKhusus(lingkupBarisKhusus(mapel)[String(kelas || '')]);
+    }
+
+    function semuaBarisKhusus(mapel) {
+      const hasil = {};
+      Object.entries(lingkupBarisKhusus(mapel)).forEach(([kunci, potongan]) => {
+        const data = rakitBarisKhusus(potongan);
+        if (data !== null) hasil[kunci] = data;
+      });
+      return hasil;
+    }
+
+    async function simpanBarisKhusus(mapel, kelas, data) {
+      if (!GAS_WEB_APP_URL) return false;
+      const teks = JSON.stringify(data);
+      const isi = [];
+      for (let i = 0; i < teks.length || i === 0; i += POTONG_BARIS_KHUSUS) isi.push(teks.slice(i, i + POTONG_BARIS_KHUSUS));
+      const items = isi.map((x, i) => `${i}/${isi.length}|${x}`);
+      const res = await callGasPost({ action: "saveTpScope", teacher_key: GURU_BARIS_KHUSUS, kelas: String(kelas || ''), mapel, items });
+      if (!res || String(res.status || '').toLowerCase() === 'error') throw new Error((res && res.message) || 'Server gagal menyimpan.');
+      barisKhususTp = barisKhususTp.filter(t => !(t.mapel === mapel && String(t.kelas || '') === String(kelas || '')))
+        .concat(items.map((teks, i) => ({ id: 'TP' + (i + 1), mapel, kelas: String(kelas || ''), teacherKey: GURU_BARIS_KHUSUS, teks })));
+      return true;
+    }
+
+    // Pengirim baris khusus harus akun admin (sama seperti e-Rapor SMK).
+    function pengirimAdmin(oleh) {
+      const u = String(oleh || '').trim().toLowerCase();
+      return !!u && (db.users || []).some(x => String(x.username || '').trim().toLowerCase() === u && x.role === 'admin');
+    }
+
     // Notifikasi yang jelas terlihat (pojok atas tengah, di atas jendela TP).
     function tampilkanNotif(pesan, jenis = 'sukses', lama = 5000) {
       let wadah = document.getElementById('notif-wadah');
@@ -1273,8 +1351,18 @@
               })
               .filter(u => u.username && !deletedSet.has(u.username.toLowerCase()));
           }
-          if (json.data.tpList && json.data.tpList.length > 0) {
-            db.tpList = json.data.tpList.map(t => ({
+          const semuaBarisTp = (json.data.tpList || []).map(t => ({
+            id: String(t.id_tp),
+            mapel: String(t.mapel || ''),
+            teks: String(t.deskripsi_tp ?? ''),
+            teacherKey: String(t.teacher_key || ''),
+            kelas: String(t.kelas || '')
+          }));
+          barisKhususTp = semuaBarisTp.filter(adalahBarisKhusus);
+          barisKhususDimuat = true;
+          const barisTpGuru = (json.data.tpList || []).filter(t => !String(t.mapel || '').startsWith(AWALAN_BARIS_KHUSUS));
+          if (barisTpGuru.length > 0) {
+            db.tpList = barisTpGuru.map(t => ({
               id: String(t.id_tp),
               mapel: String(am(t.mapel || "Matematika")),
               teks: String(t.deskripsi_tp),
@@ -1382,6 +1470,7 @@
 
           applyBiodata8335TKJ10();
           loadBiodataLocal();
+          jalankanPemuatBarisKhusus();
           saveDbLocal();
           await siapkanIdPenilaianGuruTp();
           pulihkanDrafNilai();
