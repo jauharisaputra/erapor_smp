@@ -402,6 +402,37 @@
     </main>
   </div>
 
+  <dialog id="modal-gabung-nilai" aria-labelledby="judul-gabung-nilai"
+    class="no-print w-11/12 max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl p-4 sm:p-6 shadow-xl backdrop:bg-slate-950/50">
+    <h3 id="judul-gabung-nilai" class="font-bold text-lg text-slate-800">Gabungkan Nilai 2 Guru</h3>
+    <p id="konteks-gabung-nilai" class="mt-1 text-sm text-slate-600"></p>
+    <p class="mt-2 text-xs text-slate-600">Kedua file perlu kolom NIS, Kelas, dan Mata Pelajaran, beserta kolom Nilai Akhir (keduanya) atau kolom komponen sesuai pengaturan mapel (Sumatif TP1, TP2, ..., Sumatif Akhir). Template dari tombol Unduh Template Excel bisa dipakai.</p>
+    <form id="form-gabung-nilai" onsubmit="prosesGabungNilai(event)" oninput="hapusPratinjauGabungNilai()" class="mt-4 space-y-3">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="grid gap-1 text-sm font-semibold">Excel Guru 1
+          <input id="file-guru-1" type="file" accept=".xlsx,.xls" required class="w-full rounded border p-2 text-xs">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Excel Guru 2
+          <input id="file-guru-2" type="file" accept=".xlsx,.xls" required class="w-full rounded border p-2 text-xs">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Bobot Guru 1 (%)
+          <input id="bobot-guru-1" type="number" min="0" max="100" step="1" value="50" required
+            oninput="document.getElementById('bobot-guru-2').value = 100 - Number(this.value)" class="w-24 rounded border p-2">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Bobot Guru 2 (%)
+          <input id="bobot-guru-2" type="number" value="50" readonly class="w-24 rounded border bg-slate-50 p-2">
+        </label>
+      </div>
+      <button id="proses-gabung-nilai" type="submit" class="rounded bg-blue-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">Proses Penggabungan</button>
+    </form>
+    <div id="hasil-gabung-nilai" class="mt-4" aria-live="polite"></div>
+    <div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-3">
+      <button type="button" onclick="this.closest('dialog').close()" class="rounded border px-3 py-2 text-sm font-semibold">Batal</button>
+      <button id="unduh-gabung-nilai" type="button" onclick="unduhGabungNilai()" disabled class="rounded border px-3 py-2 text-sm font-semibold disabled:opacity-50">Unduh Hasil Excel</button>
+      <button id="terapkan-gabung-nilai" type="button" onclick="terapkanGabungNilai()" disabled class="rounded bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Terapkan Nilai</button>
+    </div>
+  </dialog>
+
   <!-- ==================== MODAL KELOLA CP, ATP & TUJUAN PEMBELAJARAN ==================== -->
   <div id="modal-tp" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-xl max-w-3xl w-full p-6 shadow-xl max-h-[90vh] flex flex-col">
@@ -2903,6 +2934,291 @@
       if (updated > 0 && confirm("Nilai hasil impor baru ada di layar dan belum tersimpan.\nSimpan sekarang ke Google Sheets?")) simpanNilaiKeServer();
     }
 
+    // ==================== GABUNGKAN NILAI 2 GURU ====================
+    // Diporting dari e-Rapor SMK. Satu mapel di satu kelas diajar dua guru: masing-masing mengisi Excel
+    // (template aplikasi), lalu nilainya digabung per NIS dengan bobot Guru 1 : Guru 2. Kedua file berisi
+    // Nilai Akhir -> hasil diterapkan sebagai Nilai Akhir Langsung. Selain itu -> komponen (Sumatif TP, Sumatif
+    // Akhir, Formatif bila berbobot) digabung lalu nilai akhir dihitung dengan pengaturan penilaian mapel ini.
+    // Beda dengan SMK: hasil komponen diterapkan di cara input Komponen & TP (TP & deskripsi otomatis ikut
+    // terhitung), tidak memaksa pindah ke Nilai Akhir Langsung. Terapkan hanya mengisi draf; simpan lewat tombol Simpan.
+    let konteksGabungNilai = null;
+    let pratinjauGabungNilai = null;
+    let versiGabungNilai = 0;
+
+    function dialogGabungNilai() { return document.getElementById('modal-gabung-nilai'); }
+
+    function bolehGabungNilai(kelas, mapel) {
+      return !!currentUser && bolehMenu('input-nilai') && getDaftarKelas().includes(kelas) &&
+        getMapelForContext(kelas).includes(mapel) && !hanyaLihatPenilaian(kelas, mapel);
+    }
+
+    function konteksGabungMasihAktif(konteks) {
+      return !!dialogGabungNilai()?.open && konteks?.user === currentUser && currentTab === 'input-nilai' &&
+        konteks.kelas === selectedKelas && konteks.mapel === selectedMapel && bolehGabungNilai(konteks.kelas, konteks.mapel);
+    }
+
+    function hapusPratinjauGabungNilai() {
+      versiGabungNilai++;
+      pratinjauGabungNilai = null;
+      const hasil = document.getElementById('hasil-gabung-nilai');
+      if (!hasil) return;
+      hasil.replaceChildren();
+      document.getElementById('terapkan-gabung-nilai').disabled = true;
+      document.getElementById('unduh-gabung-nilai').disabled = true;
+      document.getElementById('proses-gabung-nilai').disabled = false;
+    }
+
+    function bukaGabungNilai() {
+      const dialog = dialogGabungNilai();
+      if (!dialog || currentTab !== 'input-nilai' || dialog.open) return;
+      const mapel = selectedMapel || SEMUA_MAPEL[0];
+      if (tolakJikaHanyaLihat() || !bolehGabungNilai(selectedKelas, mapel)) return;
+      if (!dialog.dataset.siap) {
+        dialog.dataset.siap = '1';
+        dialog.addEventListener('close', () => {
+          konteksGabungNilai = null;
+          hapusPratinjauGabungNilai();
+          document.getElementById('form-gabung-nilai').reset();
+        });
+      }
+      konteksGabungNilai = { user: currentUser, kelas: selectedKelas, mapel };
+      document.getElementById('konteks-gabung-nilai').textContent = `${selectedKelas} · ${mapel}`;
+      dialog.showModal();
+    }
+
+    const normJudulGabung = v => String(v ?? '').toLowerCase().replace(/[_\s]+/g, ' ').trim();
+    // "8A", "8 A", "VIII-A" -> "VIIIA"
+    function normKelasGabung(v) {
+      return normalKelas(String(v ?? '').replace(/[.\-_]/g, ' ')).replace(/^(7|8|9)(?=\D|$)/, n => ({ 7: 'VII', 8: 'VIII', 9: 'IX' })[n]);
+    }
+    function namaMapelGabung(mapel) {
+      const nama = new Set([mapel, ...Object.keys(ALIAS_MAPEL).filter(k => ALIAS_MAPEL[k] === mapel)].map(normJudulGabung));
+      if (mapel === 'Pendidikan Agama dan Budi Pekerti') nama.add('pendidikan agama');
+      return nama;
+    }
+    function cocokMapelGabung(teks, mapel) {
+      const t = normJudulGabung(teks);
+      if (namaMapelGabung(mapel).has(t)) return true;
+      // "Pendidikan Agama Kristen dan Budi Pekerti" (label cetak) tetap dikenali.
+      return mapel === 'Pendidikan Agama dan Budi Pekerti' && /^pendidikan agama .+ dan budi pekerti$/.test(t);
+    }
+
+    // rombel: Map NIS -> siswa. NIS di file dicocokkan persis, atau dengan NIS tampil (tanpa "#2") bila unik.
+    function bacaFileGabungNilai(buffer, konteks, label, rombel) {
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const nama = workbook.SheetNames.find(n => normJudulGabung(n) === 'template nilai') || workbook.SheetNames[0];
+      const [header = [], ...rows] = XLSX.utils.sheet_to_json(workbook.Sheets[nama], { header: 1, defval: '', raw: false });
+      const kolom = header.map(normJudulGabung);
+      const nisCol = kolom.indexOf('nis');
+      const kelasCol = kolom.indexOf('kelas');
+      const mapelCol = kolom.findIndex(x => ['mata pelajaran', 'mapel'].includes(x));
+      if ([nisCol, kelasCol, mapelCol].some(i => i < 0)) throw new Error(`${label} perlu kolom NIS, Kelas, dan Mata Pelajaran.`);
+      if (!rows.length) throw new Error(`${label} tidak berisi data siswa.`);
+      const kolomNilai = new Map();
+      for (const [i, judulAsli] of kolom.entries()) {
+        const tp = judulAsli.match(/^sumatif (?:tp|lm)\s*(\d+)$/);
+        const formatif = judulAsli.match(/^formatif\s*(\d+)$/);
+        let judul = '';
+        if (['nilai akhir', 'nilai akhir rapor', 'nilai rapor', 'na'].includes(judulAsli)) judul = 'Nilai Akhir';
+        else if (['sumatif akhir', 'akhir sumatif', 'sas', 'sumatif akhir semester'].includes(judulAsli)) judul = 'Sumatif Akhir';
+        else if (tp) judul = `Sumatif TP${Number(tp[1])}`;
+        else if (formatif) judul = `Formatif ${Number(formatif[1])}`;
+        if (!judul) continue;
+        if (kolomNilai.has(judul)) throw new Error(`${label}: kolom ${judul} muncul lebih dari sekali.`);
+        kolomNilai.set(judul, i);
+      }
+      if (!kolomNilai.size) throw new Error(`${label} perlu kolom Nilai Akhir atau komponen penilaian.`);
+      const tampil = new Map();
+      for (const nis of rombel.keys()) {
+        const t = nisTampil(nis);
+        tampil.set(t, tampil.has(t) ? null : nis);
+      }
+      const catatan = [];
+      const nilai = new Map();
+      const dijumpai = new Set();
+      const duplikat = new Set();
+      for (const [i, row] of rows.entries()) {
+        const nisFile = String(row[nisCol] ?? '').trim().replace(/^'+/, '').replace(/\.0+$/, '');
+        const lokasi = `${label}, baris ${i + 2}`;
+        if (!nisFile) {
+          if (row.some(cell => String(cell).trim())) catatan.push(`${lokasi}: NIS kosong.`);
+          continue;
+        }
+        if (normKelasGabung(row[kelasCol]) !== normKelasGabung(konteks.kelas) || !cocokMapelGabung(row[mapelCol], konteks.mapel)) {
+          throw new Error(`${lokasi}: kelas atau mata pelajaran berbeda dari pilihan (${konteks.kelas} · ${konteks.mapel}).`);
+        }
+        const nis = rombel.has(nisFile) ? nisFile : tampil.get(nisFile);
+        if (!nis) {
+          catatan.push(`${lokasi}: NIS ${nisFile} ${tampil.get(nisFile) === null ? 'ganda di kelas ini, isi manual' : 'tidak ada di kelas ini'}.`);
+          continue;
+        }
+        if (dijumpai.has(nis)) {
+          nilai.delete(nis);
+          if (!duplikat.has(nis)) catatan.push(`${lokasi}: NIS ${nisFile} duplikat, seluruh entri NIS ini dilewati.`);
+          duplikat.add(nis);
+          continue;
+        }
+        dijumpai.add(nis);
+        const skor = new Map();
+        for (const [judul, posisi] of kolomNilai) {
+          const teks = String(row[posisi] ?? '').trim();
+          const angka = bacaAngkaNilaiLangsung(teks);
+          if (!teks || Number.isNaN(angka)) catatan.push(`${lokasi}: ${judul} NIS ${nisFile} ${teks ? 'harus berupa angka 0–100' : 'kosong'}.`);
+          else skor.set(judul, angka ?? 0);
+        }
+        nilai.set(nis, skor);
+      }
+      return { nilai, dijumpai, catatan, kolomNilai };
+    }
+
+    function hitungGabungNilai(a, b, rombel, konteks, bobot) {
+      const catatan = [...a.catatan, ...b.catatan];
+      const finalLangsung = [a, b].every(guru => guru.kolomNilai.has('Nilai Akhir'));
+      const cfg = getPenilaianConfig(konteks.kelas, konteks.mapel);
+      if (!finalLangsung && cfg.inputLangsung) {
+        throw new Error('Cara input mapel ini Nilai Akhir Langsung: kedua file perlu kolom Nilai Akhir. Untuk menggabungkan komponen, ganti Cara Input Nilai ke Komponen & TP.');
+      }
+      if (!finalLangsung && pengaturanBelumDiisi(cfg)) {
+        throw new Error('Pengaturan penilaian mapel ini belum diisi. Isi KKM dan Jumlah TP dulu, atau pakai kolom Nilai Akhir pada kedua file.');
+      }
+      const judul = finalLangsung ? ['Nilai Akhir'] : getNilaiExcelColumns(cfg).slice(4)
+        .filter(kolom => !kolom.startsWith('Formatif') || (cfg.useBobot && cfg.bobotFormatif > 0));
+      const sumber = judul.map(kolom => [a.kolomNilai.has(kolom), b.kolomNilai.has(kolom)]);
+      const belumAda = judul.filter((_, i) => !sumber[i].some(Boolean));
+      if (belumAda.length) throw new Error(`Kolom penilaian yang diperlukan belum tersedia: ${belumAda.join(', ')}.`);
+      if (!sumber.some(punya => punya.every(Boolean))) throw new Error('Kedua file perlu setidaknya satu kolom nilai yang sama.');
+      sumber.forEach(([dari1, dari2], i) => {
+        if (dari1 !== dari2) catatan.push(`${judul[i]} diambil dari Guru ${dari1 ? 1 : 2} karena kolom ini hanya tersedia pada file tersebut.`);
+      });
+      const baris = [];
+      for (const [nis, siswa] of rombel) {
+        if (!a.dijumpai.has(nis) || !b.dijumpai.has(nis)) {
+          const file = [a, b].map((guru, i) => guru.dijumpai.has(nis) ? '' : `Guru ${i + 1}`).filter(Boolean).join(' dan ');
+          catatan.push(`${siswa.nama} (${nisTampil(nis)}) tidak ada di file ${file}.`);
+        }
+        const skor1 = a.nilai.get(nis);
+        const skor2 = b.nilai.get(nis);
+        if (!skor1 || !skor2 || judul.some((kolom, i) =>
+          (sumber[i][0] && !skor1.has(kolom)) || (sumber[i][1] && !skor2.has(kolom)))) continue;
+        const rincian = judul.map(kolom => {
+          const nilai1 = skor1.get(kolom);
+          const nilai2 = skor2.get(kolom);
+          if (nilai1 == null || nilai2 == null) return { kolom, nilai1, nilai2, nilai: nilai1 ?? nilai2 };
+          const rata = (nilai1 * bobot + nilai2 * (100 - bobot)) / 100;
+          return { kolom, nilai1, nilai2, nilai: Math.round(rata + Number.EPSILON * rata) };
+        });
+        let komponen = null;
+        let nilai = rincian[0].nilai;
+        if (!finalLangsung) {
+          komponen = { sumatifLingkup: rincian.filter(x => x.kolom.startsWith('Sumatif TP')).map(x => x.nilai) };
+          const formatif = rincian.filter(x => x.kolom.startsWith('Formatif')).map(x => x.nilai);
+          if (formatif.length) komponen.formatif = formatif;
+          if (cfg.pakaiSumatifAkhir) komponen.sumatifAkhir = rincian.find(x => x.kolom === 'Sumatif Akhir').nilai;
+          nilai = hitungNilaiAkhirFleksibel({ ...salinKomponenNilai(siswa.nilaiMapel?.[konteks.mapel], cfg), ...komponen, nilai: 0, nilaiAwal: undefined }, cfg);
+        }
+        const batas = batasNilaiMapel(konteks.kelas, konteks.mapel);
+        baris.push({ nis, nama: siswa.nama, rincian, komponen, nilai, status: pesanNilaiLangsung(nilai, batas) });
+      }
+      return { baris, catatan, judul, finalLangsung, kkm: Number(cfg.kkm) };
+    }
+
+    async function prosesGabungNilai(event) {
+      event.preventDefault();
+      const konteks = konteksGabungNilai;
+      if (!konteksGabungMasihAktif(konteks)) return;
+      hapusPratinjauGabungNilai();
+      const versi = versiGabungNilai;
+      const hasil = document.getElementById('hasil-gabung-nilai');
+      const button = document.getElementById('proses-gabung-nilai');
+      button.disabled = true;
+      hasil.textContent = 'Membaca kedua file…';
+      try {
+        if (typeof XLSX === 'undefined') throw new Error('Pustaka Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi.');
+        const files = ['file-guru-1', 'file-guru-2'].map(id => document.getElementById(id).files[0]);
+        if (files.some(file => !file)) throw new Error('Pilih kedua file Excel.');
+        const bobotField = document.getElementById('bobot-guru-1');
+        const bobot = Number(bobotField.value);
+        if (String(bobotField.value).trim() === '' || !Number.isInteger(bobot) || bobot < 0 || bobot > 100) throw new Error('Isi bobot Guru 1 dengan bilangan bulat 0–100.');
+        const bytes = await Promise.all(files.map(file => file.arrayBuffer()));
+        if (versi !== versiGabungNilai || !konteksGabungMasihAktif(konteks)) return;
+        const rombel = new Map(getFilteredSiswa().map(s => [String(s.nis), s]));
+        const [a, b] = bytes.map((buffer, i) => bacaFileGabungNilai(buffer, konteks, `Guru ${i + 1}`, rombel));
+        const { baris, catatan, judul, finalLangsung, kkm } = hitungGabungNilai(a, b, rombel, konteks, bobot);
+        pratinjauGabungNilai = { baris, bobot, konteks, judul, finalLangsung };
+        const tampilRincian = (x, field) => finalLangsung ? (x.rincian[0][field] ?? '—')
+          : x.rincian.map(r => `<span class="block whitespace-nowrap">${r.kolom}: ${r[field] ?? '—'}</span>`).join('');
+        hasil.innerHTML = `
+          <p class="font-semibold text-sm">${baris.length} dari ${rombel.size} siswa siap diterapkan${finalLangsung ? ' sebagai Nilai Akhir Langsung' : ' ke nilai komponen'}.</p>
+          ${baris.length && !finalLangsung ? `<p class="text-xs text-slate-600">${baris.filter(x => x.nilai >= kkm).length} memenuhi KKM ${kkm}.</p>` : ''}
+          ${catatan.length ? `<details open class="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs">
+            <summary class="cursor-pointer font-semibold">${catatan.length} catatan</summary>
+            <ul class="mt-1 max-h-28 list-disc overflow-auto pl-4">${catatan.map(c => `<li>${escHtml(c)}</li>`).join('')}</ul>
+          </details>` : ''}
+          ${baris.length ? `<div class="mt-3 overflow-x-auto"><table class="w-full min-w-[30rem] text-sm">
+            <thead class="bg-slate-100 text-left"><tr><th class="p-2">NIS / Siswa</th><th class="p-2">Guru 1 (${bobot}%)</th><th class="p-2">Guru 2 (${100 - bobot}%)</th>${finalLangsung ? '' : '<th class="p-2">Komponen Gabungan</th>'}<th class="p-2">Nilai Akhir</th><th class="p-2">Status</th></tr></thead>
+            <tbody>${baris.map(x => `<tr class="border-b" data-gabung-nis="${escHtml(x.nis)}"><td class="p-2">${escHtml(nisTampil(x.nis))} · ${escHtml(x.nama)}</td><td class="p-2">${tampilRincian(x, 'nilai1')}</td><td class="p-2">${tampilRincian(x, 'nilai2')}</td>${finalLangsung ? '' : `<td class="p-2">${tampilRincian(x, 'nilai')}</td>`}<td class="p-2 font-bold">${x.nilai}</td><td class="p-2 text-xs">${x.status || (batasNilaiMapel(konteks.kelas, konteks.mapel) ? 'Dalam rentang' : '-')}</td></tr>`).join('')}</tbody>
+          </table></div>` : ''}`;
+        document.getElementById('terapkan-gabung-nilai').disabled = !baris.length;
+        document.getElementById('unduh-gabung-nilai').disabled = !baris.length;
+      } catch (err) {
+        if (versi === versiGabungNilai) hasil.textContent = 'Gagal memproses Excel. ' + err.message;
+      } finally {
+        if (versi === versiGabungNilai) button.disabled = false;
+      }
+    }
+
+    function terapkanGabungNilai() {
+      const hasil = pratinjauGabungNilai;
+      if (!hasil?.baris.length || !konteksGabungMasihAktif(hasil.konteks)) return;
+      const { kelas, mapel } = hasil.konteks;
+      const rombel = new Map(getFilteredSiswa().map(s => [String(s.nis), s]));
+      if (hasil.baris.some(x => !rombel.has(x.nis))) {
+        alert('Daftar siswa berubah. Proses ulang kedua file sebelum menerapkan nilai.');
+        hapusPratinjauGabungNilai();
+        return;
+      }
+      const cfg = getPenilaianConfig(kelas, mapel);
+      if (hasil.finalLangsung) {
+        hasil.baris.forEach(x => simpanDrafNilaiLangsung(rombel.get(x.nis), mapel, x.nilai || null));
+      } else {
+        if (cfg.inputLangsung || pengaturanBelumDiisi(cfg)) { alert('Pengaturan penilaian berubah. Proses ulang kedua file.'); hapusPratinjauGabungNilai(); return; }
+        const tp = getTpListForScope(kelas, mapel);
+        const batas = batasNilaiMapel(kelas, mapel);
+        hasil.baris.forEach(x => {
+          const s = rombel.get(x.nis);
+          ensureSiswaDefaults(s);
+          const d = salinKomponenNilai(s.nilaiMapel[mapel], cfg);
+          if (x.komponen.formatif) x.komponen.formatif.forEach((n, i) => { d.formatif[i] = n; });
+          x.komponen.sumatifLingkup.forEach((n, i) => { d.sumatifLingkup[i] = n; });
+          if (x.komponen.sumatifAkhir !== undefined) d.sumatifAkhir = x.komponen.sumatifAkhir;
+          aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batas);
+          terapkanKetercapaianOtomatis(mapel, d, cfg, tp);
+          catatDrafNilai(s, mapel, d, false);
+        });
+        simpanDrafLokal();
+      }
+      dialogGabungNilai().close();
+      if (hasil.finalLangsung && !cfg.inputLangsung) updatePenilaianConfigField('inputLangsung', true);
+      else { renderInputNilai(document.getElementById('main-content')); lucide.createIcons(); }
+      alert(`${hasil.baris.length} nilai gabungan diterapkan di ${kelas} (${mapel})${hasil.finalLangsung && !cfg.inputLangsung ? '; cara input diganti ke Nilai Akhir Langsung' : ''}.\nNilai belum tersimpan. Periksa tabel, lalu tekan Simpan Nilai & Pengaturan.`);
+    }
+
+    function unduhGabungNilai() {
+      const hasil = pratinjauGabungNilai;
+      if (!hasil?.baris.length || !konteksGabungMasihAktif(hasil.konteks)) return;
+      const { kelas, mapel } = hasil.konteks;
+      const judul = ["NIS", "Nama Siswa", "Kelas", "Mata Pelajaran", "Nilai Akhir",
+        ...(hasil.finalLangsung ? [] : hasil.judul), ...hasil.judul.flatMap(kolom =>
+          [`${kolom} Guru 1 (${hasil.bobot}%)`, `${kolom} Guru 2 (${100 - hasil.bobot}%)`]), "Status"];
+      const isi = hasil.baris.map(x => [nisTampil(x.nis), x.nama, kelas, mapel, x.nilai,
+        ...(hasil.finalLangsung ? [] : x.rincian.map(r => r.nilai)), ...x.rincian.flatMap(r => [r.nilai1 ?? '', r.nilai2 ?? '']), x.status || '']);
+      const workbook = XLSX.utils.book_new();
+      const sheet = XLSX.utils.aoa_to_sheet([judul, ...isi]);
+      sheet['!cols'] = judul.map((k, i) => ({ wch: i === 3 ? 36 : Math.max(12, k.length + 2) }));
+      XLSX.utils.book_append_sheet(workbook, sheet, 'Nilai Gabungan');
+      XLSX.writeFile(workbook, `Nilai_Gabungan_${kelas}_${mapel}.xlsx`.replace(/[^\w.-]+/g, '_'));
+    }
+
     let showKonfigPenilaian = true;
 
     function toggleKonfigPenilaian() {
@@ -3149,6 +3465,7 @@
                 <p class="text-[11px] text-emerald-800">${langsung ? 'Unduh template, isi kolom Nilai Akhir (sel kosong dilewati), lalu unggah kembali.' : 'Unduh template sesuai kelas, mapel, jumlah formatif dan TP aktif. Isi nilai lalu unggah kembali.'}</p>
               </div>
               <div class="flex flex-wrap gap-2">
+                ${bolehGabungNilai(selectedKelas, mapelAktif) ? '<button type="button" onclick="bukaGabungNilai()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold">Gabungkan Nilai 2 Guru</button>' : ''}
                 <button onclick="downloadTemplateNilaiExcel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold"><i data-lucide="file-down" class="w-3.5 h-3.5 inline"></i> Unduh Template Excel</button>
                 <label for="nilai-excel-input" class="cursor-pointer px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold"><i data-lucide="file-up" class="w-3.5 h-3.5 inline"></i> Pilih File Excel</label>
                 <input id="nilai-excel-input" type="file" accept=".xlsx,.xls" class="hidden" onchange="handleImportNilaiExcel(event)">

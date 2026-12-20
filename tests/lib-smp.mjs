@@ -28,6 +28,10 @@ export async function bukaAplikasi(file, { gas, username, password = 'x', confir
       // jsdom tidak punya crypto.subtle (dipakai idAkunPenilaian); pakai Web Crypto milik Node.
       if (!win.crypto?.subtle) Object.defineProperty(win, 'crypto', { value: globalThis.crypto, configurable: true });
       win.TextEncoder = globalThis.TextEncoder;
+      // jsdom versi ini belum punya Blob.arrayBuffer (ada di semua browser modern).
+      if (!win.Blob.prototype.arrayBuffer) win.Blob.prototype.arrayBuffer = function () {
+        return new Promise((ok, gagal) => { const r = new win.FileReader(); r.onload = () => ok(r.result); r.onerror = () => gagal(r.error); r.readAsArrayBuffer(this); });
+      };
       if (win.HTMLDialogElement && !win.HTMLDialogElement.prototype.showModal) {
         win.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
         win.HTMLDialogElement.prototype.close = function () { if (!this.open) return; this.open = false; this.dispatchEvent(new win.Event('close')); };

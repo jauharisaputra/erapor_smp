@@ -40,3 +40,13 @@ Catatan pengembangan per fitur. Fitur yang diporting dari e-Rapor SMK menyebut p
 - **Beda dengan SMK**: SMK menyimpan nilai langsung di kolom draf terpisah (`nilaiLangsung`) dan menahan nilai di luar rentang sebagai draf saat Simpan. SMP memakai draf nilai biasa dan tetap menyimpan nilai di luar rentang (rapor mencetak "Perlu remedial/Perlu koreksi"), sama dengan perilaku remedial SMP.
 - Deskripsi capaian tidak disusun ulang di mode langsung (sama dengan SMK): rapor memakai deskripsi yang sudah tersimpan untuk siswa itu (kosong = "-").
 - Uji: `node tests/nilai-akhir-langsung.mjs index.html`.
+
+## Gabungkan Nilai 2 Guru
+
+- Diporting dari e-Rapor SMK (`bukaGabungNilai`, `bacaFileGabungNilai`, `hitungGabungNilai`, `prosesGabungNilai`, `terapkanGabungNilai`, `unduhGabungNilai`; dialog `#modal-gabung-nilai`). Tombol **Gabungkan Nilai 2 Guru** di kotak Impor Nilai melalui Excel (menu Input Nilai), untuk mapel yang diajar dua guru di satu kelas.
+- Kedua file perlu kolom NIS, Kelas, Mata Pelajaran (template aplikasi bisa dipakai). Kelas dikenali juga dalam bentuk `8A`/`VIII-A`; mapel dikenali juga lewat nama lama (`Muatan Lokal` → Bahasa Mandarin) dan label agama cetak. File dengan kelas/mapel lain ditolak. NIS dicocokkan persis atau dengan NIS tampil (tanpa `#2`) bila unik; NIS duplikat, tidak dikenal, nilai kosong/bukan angka, dan siswa yang tidak ada di salah satu file dicatat di pratinjau.
+- Nilai digabung dengan bobot Guru 1 (bawaan 50%) : Guru 2, dibulatkan. Kedua file punya **Nilai Akhir** → diterapkan sebagai Nilai Akhir Langsung (cara input ikut berganti). Selain itu → komponen yang diperlukan pengaturan mapel (Sumatif TP1..n, Sumatif Akhir bila dipakai, Formatif bila berbobot) digabung; kolom yang hanya ada di satu file diambil dari file itu (dicatat).
+- **Beda dengan SMK**: hasil komponen diterapkan di cara input Komponen & TP (nilai akhir, ketercapaian TP, deskripsi otomatis ikut dihitung, perbaikan lama dihapus bila nilai awal berubah), tidak dipaksa ke Nilai Akhir Langsung. Penggabungan komponen ditolak bila mapel memakai Nilai Akhir Langsung atau pengaturan belum diisi.
+- Hak: akun yang boleh membuka Input Nilai dan bukan mode lihat-saja untuk kelas+mapel itu (SMP belum punya aturan pengampu per kelas seperti SMK).
+- **Terapkan** hanya mengisi draf; tersimpan setelah **Simpan Nilai & Pengaturan** (`saveNilai`). **Unduh Hasil Excel** membuat rekap nilai gabungan per guru.
+- Uji: `node tests/gabung-nilai-2-guru.mjs index.html`.
