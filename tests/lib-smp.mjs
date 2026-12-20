@@ -25,6 +25,9 @@ export async function bukaAplikasi(file, { gas, username, password = 'x', confir
       win.alert = m => { pesan.push(String(m)); if (alert) alert(m); };
       win.confirm = m => { pesan.push(String(m)); return confirm ? confirm(m) : true; };
       win.scrollTo = () => {}; win.print = () => {};
+      // jsdom tidak punya crypto.subtle (dipakai idAkunPenilaian); pakai Web Crypto milik Node.
+      if (!win.crypto?.subtle) Object.defineProperty(win, 'crypto', { value: globalThis.crypto, configurable: true });
+      win.TextEncoder = globalThis.TextEncoder;
       if (win.HTMLDialogElement && !win.HTMLDialogElement.prototype.showModal) {
         win.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
         win.HTMLDialogElement.prototype.close = function () { if (!this.open) return; this.open = false; this.dispatchEvent(new win.Event('close')); };

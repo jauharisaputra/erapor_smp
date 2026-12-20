@@ -2062,7 +2062,8 @@
     function komponenNilaiJson(nilai) {
       return JSON.stringify({
         formatif: nilai.formatif || [], sumatifLingkup: nilai.sumatifLingkup || [],
-        sumatifAkhir: nilai.sumatifAkhir || 0, kktp: nilai.kktp || 75, pengaturanGuru: nilai.pengaturanGuru
+        sumatifAkhir: nilai.sumatifAkhir || 0, kktp: nilai.kktp || 75, pengaturanGuru: nilai.pengaturanGuru,
+        ...(nilai.nilaiPerbaikan != null ? { nilaiAwal: nilai.nilaiAwal, nilaiPerbaikan: nilai.nilaiPerbaikan } : {})
       });
     }
 
@@ -2216,18 +2217,20 @@
     function ensureKomponenNilai(dataNilai, cfg = null) {
       const jmlF = cfg ? cfg.jumlahFormatif : 2;
       const jmlTp = cfg ? cfg.jumlahTp : 2;
+      // Nilai perbaikan (remedial) bukan nilai komponen: data lama tanpa komponen diisi dari nilai awal.
+      const nilaiIsi = dataNilai.nilaiAwal ?? dataNilai.nilai;
 
       if (!Array.isArray(dataNilai.formatif)) {
-        dataNilai.formatif = Array(jmlF).fill(dataNilai.nilai || 0);
+        dataNilai.formatif = Array(jmlF).fill(nilaiIsi || 0);
       }
       while (dataNilai.formatif.length < jmlF) dataNilai.formatif.push(0);
 
       if (!Array.isArray(dataNilai.sumatifLingkup)) {
-        dataNilai.sumatifLingkup = Array(jmlTp).fill(dataNilai.nilai || 0);
+        dataNilai.sumatifLingkup = Array(jmlTp).fill(nilaiIsi || 0);
       }
       while (dataNilai.sumatifLingkup.length < jmlTp) dataNilai.sumatifLingkup.push(0);
 
-      if (dataNilai.sumatifAkhir === undefined) dataNilai.sumatifAkhir = dataNilai.nilai || 0;
+      if (dataNilai.sumatifAkhir === undefined) dataNilai.sumatifAkhir = nilaiIsi || 0;
       if (cfg) dataNilai.kktp = cfg.kkm;
       else if (dataNilai.kktp === undefined) dataNilai.kktp = 75;
       return dataNilai;
@@ -2274,8 +2277,9 @@
         }
       }
 
-      if (nilaiAkhir === 0 && Number(dataNilai.nilai) > 0 && fList.every(x => x === 0) && sLingkup.every(x => x === 0) && (!punyaSumatifAkhir || sAkhir === 0)) {
-        nilaiAkhir = Number(dataNilai.nilai) || 0;
+      const nilaiCadangan = Number(dataNilai.nilaiAwal ?? dataNilai.nilai);
+      if (nilaiAkhir === 0 && nilaiCadangan > 0 && fList.every(x => x === 0) && sLingkup.every(x => x === 0) && (!punyaSumatifAkhir || sAkhir === 0)) {
+        nilaiAkhir = nilaiCadangan || 0;
       }
 
       return nilaiAkhir;
@@ -2596,12 +2600,184 @@
         const nilaiLama = siswa.nilaiMapel?.[mapel];
         if (!nilaiAkhirTerisi(nilaiLama)) continue;
         const nilai = salinKomponenNilai(nilaiLama, cfg);
-        if (hitungUlang) nilai.nilai = hitungNilaiAkhirFleksibel(nilai, cfg);
+        if (hitungUlang) aturNilaiAwalBaru(nilai, hitungNilaiAkhirFleksibel(nilai, cfg), batasNilaiMapel(kelas, mapel));
         terapkanKetercapaianOtomatis(mapel, nilai, cfg, tp);
         catatDrafNilai(siswa, mapel, nilai, false);
         berubah = true;
       }
       if (berubah) simpanDrafLokal();
+    }
+
+
+    // ==================== RENTANG NILAI AKHIR & REMEDIAL ====================
+    // Diporting dari e-Rapor SMK ("Rentang Nilai Akhir Rapor"). Beda dengan SMK:
+    // - SMP tidak punya kategori adaptif/produktif: satu rentang untuk semua mapel akademik, BK tidak diperiksa.
+    // - Tidak ada rentang bawaan. Selama admin belum mengatur rentang, input nilai dan cetak rapor sama persis
+    //   seperti sebelum fitur ini ada.
+    // - Rentang disimpan admin ke tab TP sebagai baris khusus (__erapor_batas_nilai_v1__) sehingga berlaku di semua
+    //   laptop (SMK hanya menyimpan di browser admin). Baris dari akun selain admin diabaikan.
+    // Nilai akhir di bawah minimal = "Perlu remedial", di atas maksimal = "Perlu koreksi". Guru mengisi nilai
+    // perbaikan (bilangan bulat dalam rentang) yang menjadi nilai akhir rapor; nilai awal disimpan di komponen_json.
+    const KUNCI_BATAS_NILAI = 'erapor_smp_batas_nilai_v1';
+    const MAPEL_BARIS_BATAS_NILAI = '__erapor_batas_nilai_v1__';
+    function batasNilaiValid(batas) {
+      return !!batas && Number.isInteger(batas.minimum) && Number.isInteger(batas.maksimum) &&
+        batas.minimum >= 1 && batas.minimum <= batas.maksimum && batas.maksimum <= 100;
+    }
+    function bacaBatasNilai() {
+      try {
+        const tersimpan = JSON.parse(localStorage.getItem(KUNCI_BATAS_NILAI) || 'null');
+        return batasNilaiValid(tersimpan) ? { minimum: tersimpan.minimum, maksimum: tersimpan.maksimum } : null;
+      } catch (_) { return null; }
+    }
+    let batasNilai = bacaBatasNilai();
+    function simpanBatasNilaiLokal(batas) {
+      try {
+        if (batas) localStorage.setItem(KUNCI_BATAS_NILAI, JSON.stringify(batas));
+        else localStorage.removeItem(KUNCI_BATAS_NILAI);
+      } catch (_) {}
+    }
+    // Setelah memuat dari Sheets, rentang di Sheets (dari akun admin) yang berlaku.
+    PEMUAT_BARIS_KHUSUS.push(() => {
+      const data = bacaBarisKhusus(MAPEL_BARIS_BATAS_NILAI, '');
+      const sah = data && pengirimAdmin(data.oleh) && data.aktif !== false && batasNilaiValid(data) ? data : null;
+      batasNilai = sah ? { minimum: sah.minimum, maksimum: sah.maksimum } : null;
+      simpanBatasNilaiLokal(batasNilai);
+    });
+
+    // null = tidak ada pemeriksaan rentang untuk mapel ini.
+    function batasNilaiMapel(kelas, mapel) {
+      if (!batasNilai || MAPEL_BK.includes(mapel)) return null;
+      return { kategori: 'umum', ...batasNilai };
+    }
+
+    function masalahBatasNilai(nilai, batas) {
+      if (!batas) return '';
+      const angka = Number(nilai);
+      if (!Number.isFinite(angka) || angka === 0) return '';
+      if (angka < batas.minimum) return 'Perlu remedial';
+      if (angka > batas.maksimum) return 'Perlu koreksi';
+      return '';
+    }
+
+    // Nilai akhir rapor = nilai perbaikan bila nilai awal di luar rentang dan perbaikannya sah; selain itu nilai awal.
+    function terapkanNilaiPerbaikan(data, nilaiAwal, batas) {
+      const masalahAwal = masalahBatasNilai(nilaiAwal, batas);
+      const perbaikan = Number(data.nilaiPerbaikan);
+      const berlaku = !!masalahAwal && data.nilaiPerbaikan != null && Number.isInteger(perbaikan) &&
+        perbaikan >= batas.minimum && perbaikan <= batas.maksimum;
+      if (data.nilaiPerbaikan != null) data.nilaiAwal = nilaiAwal;
+      else delete data.nilaiAwal;
+      data.nilai = berlaku ? perbaikan : nilaiAwal;
+      return { masalahAwal, berlaku };
+    }
+
+    function hapusNilaiPerbaikan(data) {
+      if (data.nilaiAwal != null) data.nilai = data.nilaiAwal;
+      delete data.nilaiAwal;
+      delete data.nilaiPerbaikan;
+    }
+
+    let tampilAturBatasNilai = false;
+    function toggleAturBatasNilai() {
+      if (currentUser?.role !== 'admin') return;
+      tampilAturBatasNilai = !tampilAturBatasNilai;
+      renderInputNilai(document.getElementById('main-content'));
+      lucide.createIcons();
+    }
+
+    function htmlAturBatasNilai() {
+      if (currentUser?.role !== 'admin' || !tampilAturBatasNilai) return '';
+      const b = batasNilai || {};
+      return `
+            <form id="form-batas-nilai" onsubmit="simpanBatasNilai(event)" class="p-3.5 rounded-xl border border-sky-200 bg-sky-50/70 space-y-2">
+              <p class="text-xs font-bold text-sky-950">Rentang Nilai Akhir Rapor (admin) — semua mapel kecuali BK</p>
+              <div class="flex flex-wrap items-end gap-3">
+                <label class="text-xs">Minimal
+                  <input aria-label="Nilai akhir minimal" name="minimum" type="number" min="1" max="100" step="1" required value="${b.minimum ?? ''}" class="mt-1 block w-20 rounded border px-2 py-1 text-sm">
+                </label>
+                <label class="text-xs">Maksimal
+                  <input aria-label="Nilai akhir maksimal" name="maksimum" type="number" min="1" max="100" step="1" required value="${b.maksimum ?? ''}" class="mt-1 block w-20 rounded border px-2 py-1 text-sm">
+                </label>
+                <button type="submit" class="rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white">Simpan Rentang</button>
+                ${batasNilai ? '<button type="button" onclick="matikanBatasNilai()" class="rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700">Matikan Rentang</button>' : ''}
+              </div>
+              <p class="text-[11px] text-sky-900">${batasNilai ? `Aktif: ${batasNilai.minimum}–${batasNilai.maksimum}.` : 'Belum diatur: nilai akhir tidak diperiksa.'} Nilai di bawah minimal tercetak "Perlu remedial" dan di atas maksimal "Perlu koreksi" sampai guru mapel mengisi nilai perbaikan. Rentang tersimpan ke Google Sheets dan berlaku untuk semua guru.</p>
+              <p id="pesan-batas-nilai" role="status" class="text-xs"></p>
+            </form>`;
+    }
+
+    async function terapkanBatasNilaiBaru(data, batasBaru) {
+      const pesan = document.getElementById('pesan-batas-nilai');
+      try {
+        if (GAS_WEB_APP_URL) await simpanBarisKhusus(MAPEL_BARIS_BATAS_NILAI, '', data);
+      } catch (err) {
+        if (pesan) pesan.textContent = 'Rentang BELUM tersimpan ke Google Sheets: ' + err.message;
+        return false;
+      }
+      batasNilai = batasBaru;
+      simpanBatasNilaiLokal(batasNilai);
+      if (currentTab === 'input-nilai') {
+        renderInputNilai(document.getElementById('main-content'));
+        lucide.createIcons();
+      }
+      tampilkanNotif(batasBaru ? `Rentang nilai akhir ${batasBaru.minimum}–${batasBaru.maksimum} tersimpan${GAS_WEB_APP_URL ? ' ke Google Sheets' : ' di browser ini'}.` : 'Rentang nilai akhir dimatikan.');
+      return true;
+    }
+
+    async function simpanBatasNilai(event) {
+      event.preventDefault();
+      if (currentUser?.role !== 'admin' || currentTab !== 'input-nilai') return;
+      const form = new FormData(event.currentTarget);
+      const batas = { minimum: Number(form.get('minimum')), maksimum: Number(form.get('maksimum')) };
+      const pesan = document.getElementById('pesan-batas-nilai');
+      if (!batasNilaiValid(batas)) {
+        pesan.textContent = 'Masukkan bilangan bulat 1–100. Nilai minimal tidak boleh melebihi nilai maksimal.';
+        return;
+      }
+      pesan.textContent = 'Menyimpan...';
+      await terapkanBatasNilaiBaru({ ...batas, oleh: akunPenilaian(), waktu: Date.now() }, batas);
+    }
+
+    async function matikanBatasNilai() {
+      if (currentUser?.role !== 'admin' || currentTab !== 'input-nilai' || !batasNilai) return;
+      if (!confirm('Matikan rentang nilai akhir? Nilai tidak lagi diperiksa dan rapor mencetak nilai akhir apa adanya.')) return;
+      await terapkanBatasNilaiBaru({ aktif: false, oleh: akunPenilaian(), waktu: Date.now() }, null);
+    }
+
+    function updateNilaiPerbaikan(nis, val) {
+      if (!currentUser || currentTab !== 'input-nilai') return;
+      if (tolakJikaHanyaLihat() || tolakJikaPengaturanKosong()) return;
+      const s = getFilteredSiswa().find(x => String(x.nis) === String(nis));
+      if (!s) return;
+      const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      const batas = batasNilaiMapel(s.kelas, mapelAktif);
+      const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
+      const d = salinKomponenNilai(s.nilaiMapel?.[mapelAktif], cfg);
+      const awal = Number(d.nilaiAwal ?? d.nilai) || 0;
+      const nilai = String(val).trim() === '' ? null : Number(val);
+      if (!batas || (nilai !== null && (!masalahBatasNilai(awal, batas) || !Number.isInteger(nilai) ||
+          nilai < batas.minimum || nilai > batas.maksimum))) {
+        if (batas) alert(`Nilai perbaikan harus berupa bilangan bulat dalam rentang ${batas.minimum}–${batas.maksimum}.`);
+      } else {
+        if (nilai === null) delete d.nilaiPerbaikan;
+        else d.nilaiPerbaikan = nilai;
+        terapkanNilaiPerbaikan(d, awal, batas);
+        terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
+        catatDrafNilai(s, mapelAktif, d);
+      }
+      renderInputNilai(document.getElementById('main-content'));
+      lucide.createIcons();
+    }
+
+    // Nilai awal baru dari komponen. Bila nilai awal berubah, nilai perbaikan lama tidak berlaku lagi.
+    function aturNilaiAwalBaru(data, nilaiAwal, batas) {
+      const awalLama = Number(data.nilaiAwal ?? data.nilai) || 0;
+      if (Number(nilaiAwal) !== awalLama) {
+        delete data.nilaiPerbaikan;
+        delete data.nilaiAwal;
+      }
+      return terapkanNilaiPerbaikan(data, nilaiAwal, batas);
     }
 
     let showKonfigPenilaian = true;
@@ -2631,6 +2807,7 @@
       const pengajarAktif = namaPengatur;
       const belumDiatur = !guruLain && pengaturanBelumDiisi(cfg);
       const tampilKonfig = showKonfigPenilaian || belumDiatur;
+      const batas = batasNilaiMapel(selectedKelas, mapelAktif);
 
       const kelasOptions = daftarKelas.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('');
       const mapelOptions = mapelTersedia.map(m => `<option value="${m}" ${m === mapelAktif ? 'selected' : ''}>${m}</option>`).join('');
@@ -2653,6 +2830,9 @@
         // Normalisasi salinan agar membuka layar dengan bobot lokal tidak menulis ulang nilai dan deskripsi rapor.
         const dataNilai = salinKomponenNilai(sumber, cfg);
         const nilaiAkhir = nilaiAkhirTerisi(sumber);
+        const nilaiAwalBaris = Number(sumber.nilaiAwal ?? sumber.nilai) || 0;
+        const masalahAwal = masalahBatasNilai(nilaiAwalBaris, batas);
+        const masalahRapor = masalahBatasNilai(nilaiAkhir, batas);
         const tuntas = nilaiAkhir !== null && nilaiAkhir >= cfg.kkm;
         const predikat = nilaiAkhir >= 90 ? 'Sangat Baik' : tuntas ? 'Tuntas' : 'Perlu Bimbingan';
         const statusOtomatis = terapkanKetercapaianOtomatis(mapelAktif, dataNilai, cfg, tpAktif);
@@ -2750,6 +2930,15 @@
                   <i data-lucide="rotate-ccw" class="w-2.5 h-2.5"></i> Reset
                 </button>
               </div>
+              ${masalahAwal ? `
+              <div class="mt-1.5 p-2 rounded-lg border ${masalahRapor ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'} text-[11px] space-y-1" data-remedial="${s.nis}">
+                <p><b>Nilai awal ${nilaiAwalBaris}: ${masalahAwal}</b> (rentang ${batas.minimum}–${batas.maksimum}).</p>
+                <label class="flex items-center gap-2">Nilai perbaikan
+                  <input type="number" min="${batas.minimum}" max="${batas.maksimum}" step="1" value="${sumber.nilaiPerbaikan ?? ''}" aria-label="Nilai perbaikan ${escHtml(s.nama)}"
+                    onchange="updateNilaiPerbaikan('${s.nis}', this.value)" class="w-16 px-1.5 py-0.5 border rounded text-center bg-white font-semibold">
+                </label>
+                <p class="${masalahRapor ? 'text-rose-700' : 'text-emerald-700'}">${masalahRapor ? `Rapor tercetak "${masalahRapor}" sampai nilai perbaikan diisi.` : `Nilai rapor memakai nilai perbaikan ${nilaiAkhir}.`}</p>
+              </div>` : ''}
             </td>
             <td class="p-3 min-w-[260px]">
               <div class="bg-slate-50 p-2 rounded border border-slate-200">
@@ -2794,6 +2983,7 @@
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
+                ${currentUser?.role === 'admin' ? `<button onclick="toggleAturBatasNilai()" class="px-3 py-2 ${tampilAturBatasNilai ? 'bg-sky-700 text-white' : 'bg-sky-50 text-sky-800 border border-sky-200'} rounded-lg text-xs font-semibold" title="Atur rentang nilai akhir rapor (minimal–maksimal) untuk semua guru">Rentang Nilai</button>` : ''}
                 <button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${tampilKonfig ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="sliders" class="w-4 h-4"></i> Atur KKM, Bobot % &amp; Jumlah TP
                 </button>
@@ -2834,6 +3024,11 @@
               </div>
             </div>
             `}
+
+            ${htmlAturBatasNilai()}
+            ${batas && !belumDiatur ? `
+            <p id="info-batas-nilai" class="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">Rentang nilai akhir rapor: <b>${batas.minimum}–${batas.maksimum}</b>. Nilai di bawah ${batas.minimum} perlu remedial dan di atas ${batas.maksimum} perlu dikoreksi; isi nilai perbaikan agar rapor tidak tercetak "Perlu remedial"/"Perlu koreksi".</p>
+            ` : ''}
 
             ${belumDiatur ? `
             <div class="p-3.5 rounded-xl border-2 border-amber-400 bg-amber-50 text-sm text-amber-950 flex items-start gap-2">
@@ -3071,7 +3266,7 @@
             f.forEach((n, i) => { if (n !== null) d.formatif[i] = n; });
             lm.forEach((n, i) => { if (n !== null) d.sumatifLingkup[i] = n; });
             if (sa !== null) d.sumatifAkhir = sa;
-            d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+            aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batasNilaiMapel(s.kelas, mapelAktif));
             terapkanKetercapaianOtomatis(mapelAktif, d, cfg, tpAktif);
             catatDrafNilai(s, mapelAktif, d, false);
             updated++;
@@ -3106,7 +3301,7 @@
       if (jenis === 'f') d.formatif[idx] = num;
       if (jenis === 's') d.sumatifLingkup[idx] = num;
       if (jenis === 'sa') d.sumatifAkhir = num;
-      d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+      aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batasNilaiMapel(s.kelas, mapelAktif));
       terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
       catatDrafNilai(s, mapelAktif, d);
       renderInputNilai(document.getElementById('main-content'));
@@ -4000,6 +4195,8 @@
       const kkmGuru = pemilik?.pengaturan?.config?.kkm;
       if (sah(kkmGuru)) return Number(kkmGuru);
       if (sah(data?.kktp)) return Number(data.kktp);
+      const batas = batasNilaiMapel(s.kelas, mapel);
+      if (batas) return batas.minimum;
       return 75;
     }
 
@@ -4899,7 +5096,7 @@
           <tr>
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
             <td class="border border-black px-2 py-1.5">${labelMapelCetak(mapel, s)}</td>
-            <td class="border border-black px-2 py-1.5 text-center font-bold">${nilaiAkhirTerisi(data) ?? '-'}</td>
+            <td class="border border-black px-2 py-1.5 text-center font-bold">${masalahBatasNilai(nilaiAkhirTerisi(data), batasNilaiMapel(s.kelas, mapel)) || (nilaiAkhirTerisi(data) ?? '-')}</td>
             <td class="border border-black px-2 py-1.5 text-justify text-xs leading-relaxed">${deskripsiRapor(s, mapel, data) || "-"}</td>
           </tr>
         `;
