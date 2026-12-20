@@ -4216,16 +4216,32 @@
       `;
     }
 
+    // ==================== UKURAN TTD & STEMPEL DI RAPOR ====================
+    // Port e-Rapor SMK PR #17. Gambar TTD dan stempel tidak lagi berukuran piksel tetap: tingginya dihitung dari ruang
+    // tanda tangan (kotak .ruang-ttd). Rasio gambar tetap (object-fit: contain / lebar otomatis), jadi tidak gepeng
+    // atau melar, dan gambar tidak keluar dari ruangnya kecuali stempel yang sengaja menumpuk sebagian seperti cap basah.
+    const TINGGI_RUANG_TTD = 64;
+    const GAYA_RUANG_TTD = 'position:relative;overflow:visible;';
+    function gambarTtdRapor(src, alt, { kiri = '4%', lebar = null, posisi = 'center center', z = 1 } = {}) {
+      const lebarGambar = lebar || (kiri === '4%' ? '92%' : `calc(100% - ${kiri})`);
+      return `<img src="${src}" alt="${alt}" class="ttd-rapor" style="position:absolute;top:0;left:${kiri};width:${lebarGambar};height:100%;max-width:none;object-fit:contain;object-position:${posisi};display:block;z-index:${z};mix-blend-mode:multiply;">`;
+    }
+    function gambarStempelRapor(src, alt, { tinggi = 110, atas = -6, kiri = '18%', geser = 0, opacity = 0.85, z = 1 } = {}) {
+      const transform = geser ? `transform:translateX(${geser}%);` : '';
+      return `<img src="${src}" alt="${alt}" class="stempel-rapor" style="position:absolute;top:${atas}%;left:${kiri};height:${tinggi}%;width:auto;max-width:none;${transform}opacity:${opacity};z-index:${z};pointer-events:none;mix-blend-mode:multiply;">`;
+    }
+
     function buildBiodataKelas10Html(s) {
       ensureSiswaDefaults(s);
       const b = s.biodata || {};
       const showDigital = db.sekolah.useDigitalSign !== false;
+      // Ruang TTD mengisi sisa tinggi kolom di samping pas foto; TTD dan stempel ikut ukuran ruang itu.
       const imgKepsek = (showDigital && db.sekolah.ttdKepsek)
-        ? `<img src="${db.sekolah.ttdKepsek}" alt="TTD Kepsek" style="height:56px;max-width:150px;object-fit:contain;margin:0 0 0 22px;display:block;position:relative;z-index:3;mix-blend-mode:multiply;">`
+        ? gambarTtdRapor(db.sekolah.ttdKepsek, 'TTD Kepsek', { kiri: '22px', posisi: 'left center', z: 3 })
         : '';
       // Stempel digeser ke kiri sehingga menimpa sudut kanan-bawah pas foto (cap basah mengenai foto)
       const imgStempel = (showDigital && db.sekolah.stempelSekolah)
-        ? `<img src="${db.sekolah.stempelSekolah}" alt="Stempel" style="height:80px;max-width:96px;object-fit:contain;position:absolute;left:-46px;top:-2px;opacity:0.88;z-index:2;pointer-events:none;mix-blend-mode:multiply;">`
+        ? gambarStempelRapor(db.sekolah.stempelSekolah, 'Stempel', { tinggi: 100, atas: -2, kiri: '0', geser: -50, opacity: 0.88, z: 2 })
         : '';
 
       const fotoHtml = b.foto
@@ -4270,13 +4286,13 @@
             <div class="shrink-0">
               ${fotoHtml}
             </div>
-            <div class="ml-1.5 flex min-h-[151px] flex-col justify-between text-left sm:min-w-[210px]">
+            <div class="ml-1.5 flex min-h-[151px] flex-col text-left sm:min-w-[210px]" style="display:flex;flex-direction:column;">
               <div class="pl-[22px]">
                 <p>Pemangkat, ${db.sekolah.tanggalRapor}</p>
                 <p>Kepala Sekolah,</p>
               </div>
+              <div class="ruang-ttd ruang-ttd-identitas" style="${GAYA_RUANG_TTD}flex:1 1 auto;min-height:${TINGGI_RUANG_TTD}px;margin:4px 0;">${imgStempel}${imgKepsek}</div>
               <div>
-                <div class="h-16 relative my-1 flex items-center">${imgStempel}${imgKepsek}</div>
                 <p class="pl-[22px] font-bold underline">${db.sekolah.kepsek}</p>
               </div>
             </div>
@@ -4631,14 +4647,15 @@
           ${(() => {
             const walasInfo = getWalasInfoForKelas(s.kelas);
             const showDigital = db.sekolah.useDigitalSign !== false;
+            // TTD dan stempel mengikuti ukuran ruang tanda tangan (lihat gambarTtdRapor/gambarStempelRapor).
             const imgWalas = (showDigital && walasInfo.ttd)
-              ? `<img src="${walasInfo.ttd}" alt="TTD Wali Kelas" style="height:58px;max-width:155px;object-fit:contain;margin:0 auto;display:block;mix-blend-mode:multiply;">`
+              ? gambarTtdRapor(walasInfo.ttd, 'TTD Wali Kelas', { z: 1 })
               : '';
             const imgKepsek = (showDigital && db.sekolah.ttdKepsek)
-              ? `<img src="${db.sekolah.ttdKepsek}" alt="TTD Kepala Sekolah" style="height:58px;max-width:155px;object-fit:contain;margin:0 auto;display:block;position:relative;z-index:2;mix-blend-mode:multiply;">`
+              ? gambarTtdRapor(db.sekolah.ttdKepsek, 'TTD Kepala Sekolah', { z: 2 })
               : '';
             const imgStempel = (showDigital && db.sekolah.stempelSekolah)
-              ? `<img src="${db.sekolah.stempelSekolah}" alt="Stempel Sekolah" style="height:64px;max-width:90px;object-fit:contain;position:absolute;left:18%;top:-4px;opacity:0.85;z-index:1;pointer-events:none;mix-blend-mode:multiply;">`
+              ? gambarStempelRapor(db.sekolah.stempelSekolah, 'Stempel Sekolah', { tinggi: 110, atas: -6, kiri: '18%', opacity: 0.85, z: 1 })
               : '';
 
             return `
@@ -4652,13 +4669,13 @@
                 <div>
                   <p>&nbsp;</p>
                   <p>Wali Kelas,</p>
-                  <div class="h-16 flex items-center justify-center relative">${imgWalas}</div>
+                  <div class="ruang-ttd" style="${GAYA_RUANG_TTD}height:${TINGGI_RUANG_TTD}px;">${imgWalas}</div>
                   <p class="font-bold underline">${walasInfo.nama}</p>
                 </div>
                 <div>
                   <p>Pemangkat, ${db.sekolah.tanggalRapor}</p>
                   <p>Kepala Sekolah,</p>
-                  <div class="h-16 flex items-center justify-center relative">${imgStempel}${imgKepsek}</div>
+                  <div class="ruang-ttd" style="${GAYA_RUANG_TTD}height:${TINGGI_RUANG_TTD}px;">${imgStempel}${imgKepsek}</div>
                   <p class="font-bold underline">${db.sekolah.kepsek}</p>
                 </div>
               </div>
