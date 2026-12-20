@@ -54,3 +54,40 @@
 
 ### Uji Chromium menu Cetak Rapor
 - `CHROMIUM=/tmp/chromium PLAYWRIGHT=/tmp/tools/node_modules/playwright-core/index.mjs node tests/cetak-chromium.mjs index.html`: login lewat formulir (Apps Script tiruan) sebagai admin, wali kelas, dan guru mapel; membuka Tanda Tangan Digital, Biodata, Cetak Massal (Pratinjau Terpilih), saklar Logo latar (tersimpan lalu dipakai akun lain), Muat Ulang Nilai, dan Impor Foto Massal dari ZIP. Tidak boleh ada pageerror (19 cek).
+
+## Atur Halaman Cetak (fitur/atur-halaman-cetak)
+
+Port SMK PR #22, #28, #29, #30 dan perubahan sesudahnya, disesuaikan dengan bagian rapor SMP. Cabang dibuat dari ujung `fitur/cetak-rapor-seperti-smk`.
+
+### Masalah nyata
+Deskripsi capaian yang panjang membuat rapor tercetak 4 halaman (2 halaman nilai, lalu Layanan BK sendirian di halaman 3, lalu B sampai tanda tangan di halaman 4). Data uji `scen-b` (deskripsi panjang) meniru pola ini: `N N B L`.
+
+### Fitur
+- Tombol **Atur Halaman Cetak** di toolbar Cetak Rapor (wali kelas/admin) membuka panel per kelas. Tombol menampilkan "(Diubah)" bila kelas memakai susunan selain bawaan.
+- Bagian yang bisa dipindah halaman (1 sampai 4): A. Nilai Akademik, Layanan BK, B. Ekstrakurikuler, C. Ketidakhadiran, D. Catatan Wali Kelas, E. Tanggapan Orang Tua, Tanda Tangan (kenaikan kelas semester Genap ikut di blok tanda tangan).
+- Pilihan cepat: **Bawaan** (A+BK halaman 1, sisanya halaman 2), **BK bersama bagian akhir** (A saja di halaman 1; BK, B sampai tanda tangan di halaman 2), **Satu halaman**, atau atur sendiri per bagian.
+- Ukuran huruf: otomatis (mengecil bertahap 12 → 10px dan merapatkan tabel bila bagian di satu halaman tidak muat; membesar sampai 13,5px bila halaman longgar) atau angka tetap.
+- **Lembar baru mulai nomor**: memutus tabel A sebelum mata pelajaran tertentu (kepala tabel diulang di lembar baru).
+- **Logo latar** pindah dari kotak centang toolbar ke panel ini dan ikut tombol **Simpan** (sebelumnya langsung tersimpan).
+- Peringatan di atas pratinjau bila suatu halaman masih tidak muat walau huruf sudah paling kecil (bagian tidak dipotong, sisanya menyusul ke lembar berikut).
+- Cetak Massal: bila kelas memakai susunan selain bawaan, pilihan halaman menjadi "Halaman 1" sampai "Halaman N" sesuai susunan.
+- Penyimpanan: satu baris khusus per kelas `__erapor_atur_cetak_v1__` lewat `simpanBarisKhusus` (aksi `saveTpScope`), cache `erapor_smp_atur_cetak_v1`. Data lama (hanya logo) dibaca sebagai susunan bawaan.
+
+### Beda dengan SMK
+- SMK menyimpan lewat `addTP`; SMP memakai `saveTpScope` (tanpa ubah Apps Script).
+- Bagian disesuaikan SMP: ada Layanan BK; tidak ada PKL, Total Nilai/Rata-rata, atau Konsentrasi Keahlian; kenaikan kelas ada di blok tanda tangan.
+- Halaman 2 dst. diawali kop lanjutan SMP (nama, kelas, semester) seperti lembar lanjutan bawaan.
+- Susunan bawaan tidak memakai pengecilan huruf otomatis, supaya cetakan tanpa setelan sama persis dengan sebelumnya.
+- Templat rapor dipecah menjadi potongan (`htmlKopNilai`, `htmlTabelA`, `htmlBk`, `htmlKopLanjutan`, `htmlEkskul`, `htmlAbsen`, `htmlCatatan`, `htmlTanggapan`, `htmlKenaikan`, `htmlTtd`); templat bawaan merangkainya kembali dalam urutan yang sama (keluaran byte-identik).
+
+### Hasil
+- Tanpa setelan: HTML `#print-area` identik dengan ujung cabang Part A (logo mati dan nyala), halaman 20/9/6. Skenario deskripsi panjang tanpa setelan juga identik.
+- Deskripsi panjang (`scen-b`), "BK bersama bagian akhir": VIII 12 → 9 halaman, VII 12 → 10 halaman (rapor 4 halaman menjadi 3, BK tidak lagi sendirian). "Satu halaman" juga 3 halaman.
+- Deskripsi sedang (`scen-c`), "BK bersama bagian akhir": 3 → 2 halaman (12 baris nilai muat di halaman 1 dengan huruf 12px rapat).
+- Contoh PNG: `/tmp/out/b-png/atur-halaman-bk-akhir-viii-sebelum4-sesudah3.png`, `/tmp/out/b-png/atur-putus-lembar-ips-r1.png`.
+
+### Uji
+- `node tests/atur-halaman-cetak.mjs index.html` (jsdom, 36 cek: bawaan identik, preset, putus lembar, simpan baris khusus, data lama, Cetak Massal per halaman).
+- `node tests/logo-latar.mjs index.html` diperbarui ke panel + Simpan (21 cek).
+- `tests/cetak-chromium.mjs`: saklar logo lewat panel; dengan `TW_CSS=<tailwind hasil kompilasi>` juga menghitung halaman PDF (deskripsi panjang 6 → 5 halaman untuk dua siswa dengan "BK bersama bagian akhir"); tanpa `TW_CSS` bagian itu dilewati.
+- `tests/deskripsi-rapor.mjs` (uji lama SMP): cek urutan sumber di bagian 14 disesuaikan dengan potongan templat.

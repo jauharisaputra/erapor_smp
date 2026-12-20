@@ -105,6 +105,25 @@
       #print-area > .rapor-paket {
         margin: 0 !important;
       }
+      /* Menu Atur Halaman Cetak: setiap kelompok halaman selalu mulai di lembar baru, juga bila halaman sebelumnya
+         melimpah ke lembar berikutnya; tiap bagian (B, C, D, E, tanda tangan) tidak pernah terpotong di tengah. */
+      .rapor-halaman-atur {
+        page-break-before: always;
+        break-before: page;
+      }
+      .rapor-halaman-atur.rapor-halaman-atur-awal {
+        page-break-before: auto;
+        break-before: auto;
+      }
+      .rapor-blok-atur {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      /* Atur Halaman Cetak: tabel nilai lanjut ke lembar baru mulai mapel yang dipilih guru (judul tabel diulang). */
+      .rapor-nilai .rapor-putus-lembar {
+        page-break-before: always;
+        break-before: page;
+      }
       /* Setiap siswa mulai di halaman baru, juga saat Cetak Massal hanya memilih sampul/identitas
          (halaman tanpa kaki bernama sama, jadi tidak otomatis berganti halaman). */
       #print-area > .rapor-paket + .rapor-paket {
@@ -112,6 +131,12 @@
         break-before: page;
       }
     }
+  </style>
+  <style>
+    /* Atur Halaman Cetak: tabel nilai yang hurufnya disesuaikan, dirapatkan, atau dilonggarkan (lihat ukurTataLetakAtur). */
+    .rapor-nilai.rapor-huruf-atur th, .rapor-nilai.rapor-huruf-atur td { font-size: inherit !important; }
+    .rapor-nilai.rapor-tabel-rapat td { line-height: 1.25 !important; padding-top: 2px !important; padding-bottom: 2px !important; }
+    .rapor-nilai.rapor-tabel-longgar td { line-height: 1.6 !important; padding-top: 5px !important; padding-bottom: 5px !important; }
   </style>
   <!-- Identitas siswa di kaki setiap halaman rapor (diisi isiPratinjauRapor) -->
   <style id="aturan-halaman-rapor" media="print"></style>
@@ -1465,24 +1490,54 @@
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden && currentUser) kirimTtdKepsekBersama(); });
 
-    // ==================== PENGATURAN CETAK PER KELAS (LOGO LATAR) ====================
-    // Seperti menu Atur Halaman Cetak e-Rapor SMK: pengaturan cetak berlaku per kelas dan disimpan ke tab TP
-    // (baris khusus __erapor_atur_cetak_v1__, kunci = kelas) sehingga semua laptop mencetak sama. Hanya admin atau
-    // wali kelas itu yang bisa menyimpan; data dari akun lain diabaikan. Juga disimpan sebagai cache browser.
-    // Tanpa Google Sheets pengaturan hanya tersimpan di browser ini. Bawaan: logo latar dipakai (sama seperti SMK).
+    // ==================== ATUR HALAMAN CETAK RAPOR (PER KELAS) ====================
+    // Port e-Rapor SMK PR #22, #28, #29, #30 (dan perubahan sesudahnya), disesuaikan dengan susunan rapor SMP.
+    // Guru memilih bagian rapor (A. Nilai Akademik sampai tanda tangan) per halaman, jumlah halaman, ukuran huruf
+    // tabel nilai, tempat tabel nilai pindah lembar, dan logo latar sekolah. Pengaturan berlaku per kelas dan disimpan
+    // ke tab TP (baris khusus __erapor_atur_cetak_v1__, kunci = kelas) lewat simpanBarisKhusus, sehingga semua laptop
+    // mencetak sama. Hanya admin atau wali kelas itu yang bisa menyimpan; data dari akun lain diabaikan. Juga disimpan
+    // sebagai cache browser. Tanpa Google Sheets pengaturan hanya tersimpan di browser ini. Perubahan yang belum
+    // disimpan hanya berlaku di sesi ini. Tanpa pengaturan (bawaan), rapor dicetak persis seperti sebelumnya.
     const MAPEL_ATUR_CETAK = '__erapor_atur_cetak_v1__';
     const KUNCI_ATUR_CETAK_CACHE = 'erapor_smp_atur_cetak_v1';
-    const aturCetakSementara = new Map(); // kelas -> pengaturan yang belum tersimpan (hanya sesi ini)
+    const MAKS_HALAMAN_LAPORAN = 4;
+    const BAGIAN_LAPORAN_RAPOR = [
+      { key: 'A', label: 'A. Nilai Akademik', pendek: 'A' },
+      { key: 'BK', label: 'Layanan Bimbingan dan Konseling', pendek: 'BK' },
+      { key: 'B', label: 'B. Ekstrakurikuler', pendek: 'B' },
+      { key: 'C', label: 'C. Ketidakhadiran', pendek: 'C' },
+      { key: 'D', label: 'D. Catatan Wali Kelas', pendek: 'D' },
+      { key: 'E', label: 'E. Tanggapan Orang Tua / Wali', pendek: 'E' },
+      { key: 'T', label: 'Tanda Tangan (dan keputusan kenaikan, Genap)', pendek: 'Tanda Tangan' }
+    ];
+    const PRESET_ATUR_CETAK = [
+      { key: 'bawaan', label: 'Bawaan', ket: 'Halaman 1: A dan Layanan BK (BK menyambung di bawah tabel nilai). Halaman 2: B sampai tanda tangan.', halaman: { A: 1, BK: 1, B: 2, C: 2, D: 2, E: 2, T: 2 } },
+      { key: 'bk-akhir', label: 'BK bersama bagian akhir', ket: 'Halaman 1: A saja. Halaman 2: Layanan BK, B sampai tanda tangan. Cocok bila BK tercetak sendirian di satu lembar.', halaman: { A: 1, BK: 2, B: 2, C: 2, D: 2, E: 2, T: 2 } },
+      { key: 'satu', label: 'Satu halaman', ket: 'Semua bagian di halaman 1. Bila tidak muat, sisanya menyusul tanpa terpotong.', halaman: { A: 1, BK: 1, B: 1, C: 1, D: 1, E: 1, T: 1 } }
+    ];
+    let showAturHalamanPanel = false;
+    const aturCetakSementara = new Map(); // kelas -> pengaturan yang belum disimpan (hanya sesi ini)
     let aturCetakTersimpan = bacaCacheAturCetak(); // kelas -> pengaturan tersimpan (database / cache)
     let pesanAturCetak = '';
 
     function aturCetakBawaan() {
-      return { logo: true };
+      return { halaman: { ...PRESET_ATUR_CETAK[0].halaman }, jumlah: 2, huruf: 'otomatis', logo: true, putus: '' };
     }
 
+    // Data lama yang hanya berisi logo (sebelum menu ini ada) dibaca sebagai tata letak bawaan.
     function normalAturCetak(data) {
       if (!data || typeof data !== 'object') return null;
-      return { logo: data.logo !== false };
+      const sumber = data.halaman && typeof data.halaman === 'object' ? data.halaman : PRESET_ATUR_CETAK[0].halaman;
+      const halaman = {};
+      for (const b of BAGIAN_LAPORAN_RAPOR) {
+        const no = Number(sumber[b.key]);
+        if (!Number.isInteger(no) || no < 1 || no > MAKS_HALAMAN_LAPORAN) return null;
+        halaman[b.key] = no;
+      }
+      const maks = Math.max(...Object.values(halaman));
+      const jumlah = Math.min(MAKS_HALAMAN_LAPORAN, Math.max(maks, Number(data.jumlah) || maks));
+      const putus = typeof data.putus === 'string' ? data.putus.trim().slice(0, 200) : '';
+      return { halaman, jumlah, huruf: data.huruf === 'normal' ? 'normal' : 'otomatis', logo: data.logo !== false, putus };
     }
 
     function bacaCacheAturCetak() {
@@ -1535,6 +1590,117 @@
       return aturCetakSementara.get(kelas) || aturCetakTersimpan.get(kelas) || aturCetakBawaan();
     }
 
+    function samaHalamanAturCetak(a, b) {
+      return BAGIAN_LAPORAN_RAPOR.every(x => a[x.key] === b[x.key]);
+    }
+
+    // Tata letak bawaan memakai jalur cetak lama (tanpa perubahan): A + BK halaman 1, B..TTD halaman 2.
+    function aturCetakTataLetakBawaan(cfg) {
+      return samaHalamanAturCetak(cfg.halaman, PRESET_ATUR_CETAK[0].halaman) && cfg.huruf === 'otomatis' && !cfg.putus;
+    }
+
+    function presetAturCetak(cfg) {
+      return PRESET_ATUR_CETAK.find(p => samaHalamanAturCetak(cfg.halaman, p.halaman))?.key || 'sendiri';
+    }
+
+    function halamanTerpakaiAturCetak(cfg) {
+      return [...new Set(BAGIAN_LAPORAN_RAPOR.map(b => cfg.halaman[b.key]))].sort((a, b) => a - b);
+    }
+
+    function teksBagianHalaman(cfg, no, pendek = false) {
+      return BAGIAN_LAPORAN_RAPOR.filter(b => cfg.halaman[b.key] === no).map(b => pendek ? b.pendek : b.label).join(', ');
+    }
+
+    function aturCetakBelumDisimpan(kelas) {
+      const sementara = aturCetakSementara.get(kelas);
+      if (!sementara) return false;
+      const simpan = aturCetakTersimpan.get(kelas) || aturCetakBawaan();
+      return !(samaHalamanAturCetak(sementara.halaman, simpan.halaman) && sementara.jumlah === simpan.jumlah
+        && sementara.huruf === simpan.huruf && sementara.logo === simpan.logo && (sementara.putus || '') === (simpan.putus || ''));
+    }
+
+    function statusAturCetak(kelas = selectedKelas) {
+      if (pesanAturCetak) return pesanAturCetak;
+      const simpan = aturCetakTersimpan.get(kelas);
+      const asal = simpan
+        ? (simpan.sumber === 'browser' ? 'Pengaturan kelas ini tersimpan di browser ini saja.'
+          : `Pengaturan kelas ini tersimpan di database dan dipakai semua laptop${simpan.oleh ? ` (disimpan oleh ${simpan.oleh}${simpan.waktu ? `, ${new Date(simpan.waktu).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' })} WIB` : ''})` : ''}.`)
+        : 'Kelas ini memakai tata letak bawaan.';
+      return aturCetakBelumDisimpan(kelas)
+        ? `Ada perubahan yang belum disimpan: pratinjau dan cetak di laptop ini sudah memakainya, laptop lain belum. ${asal}`
+        : asal;
+    }
+
+    function ubahAturCetak(ubah) {
+      if (!bolehKelasWalas(selectedKelas)) return;
+      const cfg = structuredClone(aturCetakKelas(selectedKelas));
+      ubah(cfg);
+      const rapi = normalAturCetak(cfg);
+      if (!rapi) return;
+      aturCetakSementara.set(selectedKelas, rapi);
+      pesanAturCetak = '';
+      gambarUlangCetakRapor();
+    }
+
+    // Gambar ulang menu Cetak Rapor dengan siswa pratinjau yang sama.
+    function gambarUlangCetakRapor() {
+      if (currentTab !== 'cetak-rapor') return;
+      const nis = document.getElementById('select-siswa-rapor')?.value;
+      renderCetakRapor(document.getElementById('main-content'));
+      const sel = document.getElementById('select-siswa-rapor');
+      if (sel && nis && [...sel.options].some(o => o.value === nis)) { sel.value = nis; updatePreviewRapor(nis); }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function aturCetakPilihPreset(key) {
+      const preset = PRESET_ATUR_CETAK.find(p => p.key === key);
+      if (!preset) return;
+      ubahAturCetak(cfg => {
+        cfg.halaman = { ...preset.halaman };
+        cfg.jumlah = Math.max(...Object.values(preset.halaman));
+      });
+    }
+
+    function aturCetakUbahJumlah(nilai) {
+      const jumlah = Math.min(MAKS_HALAMAN_LAPORAN, Math.max(1, Number(nilai) || 1));
+      ubahAturCetak(cfg => {
+        cfg.jumlah = jumlah;
+        for (const b of BAGIAN_LAPORAN_RAPOR) cfg.halaman[b.key] = Math.min(cfg.halaman[b.key], jumlah);
+      });
+    }
+
+    function aturCetakUbahBagian(key, nilai) {
+      ubahAturCetak(cfg => { cfg.halaman[key] = Number(nilai); });
+    }
+
+    function aturCetakUbahHuruf(nilai) {
+      ubahAturCetak(cfg => { cfg.huruf = nilai === 'normal' ? 'normal' : 'otomatis'; });
+    }
+
+    function aturCetakUbahLogo(pakai) {
+      ubahAturCetak(cfg => { cfg.logo = !!pakai; });
+    }
+
+    function aturCetakUbahPutus(mapel) {
+      ubahAturCetak(cfg => { cfg.putus = String(mapel || ''); });
+    }
+
+    function aturCetakKembalikanBawaan() {
+      ubahAturCetak(cfg => Object.assign(cfg, aturCetakBawaan()));
+    }
+
+    // Pilihan "Nilai lanjut ke lembar baru mulai": mapel tabel A. Nilai Akademik kelas ini sesuai urutan dan nomor
+    // rapor (mapel yang sudah ada nilainya di kelas ini), kecuali mapel pertama (judul tabel tidak boleh sendirian).
+    function pilihanPutusAturCetak(kelas) {
+      const siswaKelas = db.siswa.filter(x => x.kelas === kelas);
+      const struktur = getStrukturKurikulumSmp(kelas);
+      const adaNilai = m => siswaKelas.some(x => { const n = Number(String((nilaiRaporSiswa(x, m) || {}).nilai ?? '').replace(',', '.')); return Number.isFinite(n) && n > 0; });
+      let daftar = [...struktur.wajib, ...struktur.pilihan, ...struktur.muatanLokal];
+      // Kelas yang belum punya nilai sama sekali: tampilkan semua mapel kurikulum.
+      if (daftar.some(adaNilai)) daftar = daftar.filter(adaNilai);
+      return daftar.map((mapel, i) => ({ mapel, label: `Nomor ${i + 1}: ${mapel}` })).slice(1);
+    }
+
     async function simpanAturCetakKelas(kelas = selectedKelas) {
       if (!bolehKelasWalas(kelas)) return { ok: false, pesan: 'Hanya admin atau wali kelas ini yang dapat menyimpan.' };
       const cfg = normalAturCetak(aturCetakKelas(kelas));
@@ -1545,8 +1711,8 @@
         try {
           await simpanBarisKhusus(MAPEL_ATUR_CETAK, kelas, data);
         } catch (err) {
-          console.warn('Simpan pengaturan cetak:', err);
-          return { ok: false, pesan: 'Pengaturan cetak belum tersimpan ke Google Sheets (' + (err && err.message ? err.message : 'tidak terhubung') + '). Untuk sementara hanya berlaku di laptop ini.' };
+          console.warn('Simpan atur halaman cetak:', err);
+          return { ok: false, pesan: 'Pengaturan belum tersimpan ke Google Sheets (' + (err && err.message ? err.message : 'tidak terhubung') + '). Untuk sementara hanya berlaku di laptop ini; coba Simpan lagi.' };
         }
       }
       aturCetakTersimpan.set(kelas, { ...cfg, oleh: data.oleh, waktu: data.waktu, sumber: GAS_WEB_APP_URL ? 'database' : 'browser' });
@@ -1555,29 +1721,248 @@
       return { ok: true };
     }
 
-    // Saklar logo latar di Cetak Rapor: langsung berlaku di pratinjau, lalu disimpan untuk kelas itu.
-    async function aturCetakUbahLogo(pakai) {
-      const kelas = selectedKelas;
-      if (!bolehKelasWalas(kelas)) return;
-      aturCetakSementara.set(kelas, { ...aturCetakKelas(kelas), logo: !!pakai });
-      pesanAturCetak = GAS_WEB_APP_URL ? 'Menyimpan pengaturan logo latar…' : '';
-      refreshCurrentRaporPreview();
-      tampilkanStatusAturCetak();
-      const hasil = await simpanAturCetakKelas(kelas);
+    async function tombolSimpanAturCetak(tombol) {
+      if (tombol) tombol.disabled = true;
+      pesanAturCetak = 'Menyimpan pengaturan ke database...';
+      const el = document.getElementById('atur-status');
+      if (el) el.textContent = pesanAturCetak;
+      const hasil = await simpanAturCetakKelas(selectedKelas);
       pesanAturCetak = hasil.ok ? '' : hasil.pesan;
-      tampilkanStatusAturCetak();
+      gambarUlangCetakRapor();
     }
 
-    function statusAturCetak(kelas = selectedKelas) {
-      if (pesanAturCetak) return pesanAturCetak;
-      const simpan = aturCetakTersimpan.get(kelas);
-      if (!simpan) return '';
-      return simpan.sumber === 'browser' ? 'Pengaturan cetak kelas ini tersimpan di browser ini saja.'
-        : `Pengaturan cetak kelas ini tersimpan di database${simpan.oleh ? ` (oleh ${simpan.oleh})` : ''} dan dipakai semua laptop.`;
+    function toggleAturHalamanPanel() {
+      showAturHalamanPanel = !showAturHalamanPanel;
+      if (showAturHalamanPanel) { showTtdPanel = false; showBiodataK10Panel = false; showCetakMassalPanel = false; }
+      pesanAturCetak = '';
+      gambarUlangCetakRapor();
     }
 
-    function tampilkanStatusAturCetak() {
-      document.querySelectorAll('[data-status-atur-cetak]').forEach(el => { el.textContent = statusAturCetak(); });
+    function htmlPanelAturHalaman() {
+      const cfg = aturCetakKelas(selectedKelas);
+      const aktif = presetAturCetak(cfg);
+      const tombolPreset = [...PRESET_ATUR_CETAK, { key: 'sendiri', label: 'Atur sendiri', ket: 'Pilih halaman untuk setiap bagian di bawah.' }].map(p => `
+        <button type="button" data-atur-preset="${p.key}" ${p.key === 'sendiri' ? 'disabled' : `onclick="aturCetakPilihPreset('${p.key}')"`}
+          class="text-left px-3 py-2 rounded-lg border ${aktif === p.key ? 'bg-teal-700 border-teal-700 text-white' : 'bg-white border-slate-200 text-slate-800 hover:border-teal-400'} ${p.key === 'sendiri' && aktif !== 'sendiri' ? 'opacity-60' : ''}">
+          <span class="block text-xs font-semibold">${p.label}</span>
+          <span class="block text-[11px] ${aktif === p.key ? 'text-teal-50' : 'text-slate-500'}">${p.ket}</span>
+        </button>`).join('');
+      const pilihanHalaman = Array.from({ length: cfg.jumlah }, (_, i) => i + 1);
+      const barisBagian = BAGIAN_LAPORAN_RAPOR.map(b => `
+        <label class="flex items-center justify-between gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs">
+          <span class="font-semibold text-slate-800">${b.label}</span>
+          <select data-atur-bagian="${b.key}" onchange="aturCetakUbahBagian('${b.key}', this.value)" class="px-2 py-1 border rounded bg-slate-50">
+            ${pilihanHalaman.map(no => `<option value="${no}" ${cfg.halaman[b.key] === no ? 'selected' : ''}>Halaman ${no}</option>`).join('')}
+          </select>
+        </label>`).join('');
+      const halamanPakai = halamanTerpakaiAturCetak(cfg);
+      const kosong = pilihanHalaman.filter(no => !halamanPakai.includes(no));
+      const ringkasan = halamanPakai.map(no => `<li><b>Halaman ${no}:</b> ${escHtml(teksBagianHalaman(cfg, no))}${no === halamanPakai[0] ? ' (dengan kop dan identitas siswa)' : ''}</li>`).join('');
+      const bolehSimpan = aturCetakBelumDisimpan(selectedKelas);
+      return `
+        <div id="atur-halaman-panel" class="mt-4 pt-4 border-t border-slate-200 bg-teal-50/50 rounded-xl p-4 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5"><i data-lucide="layout-template" class="w-4 h-4"></i> Atur Halaman Cetak Kelas ${escHtml(selectedKelas || '')}</h4>
+              <p class="text-xs text-slate-600 mt-0.5">Pilih bagian rapor yang dicetak di setiap halaman. Pratinjau di bawah langsung berubah. Tabel, catatan, dan tanda tangan tidak pernah terpotong di tengah. Berlaku untuk Cetak Siswa Ini, Cetak Massal, dan Cetak Semua Kelas.</p>
+            </div>
+            <button type="button" onclick="toggleAturHalamanPanel()" class="text-xs font-semibold text-slate-600 underline">Tutup</button>
+          </div>
+          <div>
+            <p class="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Pilihan cepat</p>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">${tombolPreset}</div>
+          </div>
+          <div class="grid lg:grid-cols-3 gap-4">
+            <div class="lg:col-span-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <p class="text-[11px] font-bold uppercase text-slate-500">Bagian per halaman</p>
+                <label class="text-xs text-slate-700 flex items-center gap-1.5">Jumlah halaman
+                  <select data-atur-jumlah onchange="aturCetakUbahJumlah(this.value)" class="px-2 py-1 border rounded bg-white">
+                    ${Array.from({ length: MAKS_HALAMAN_LAPORAN }, (_, i) => i + 1).map(no => `<option value="${no}" ${cfg.jumlah === no ? 'selected' : ''}>${no}</option>`).join('')}
+                  </select>
+                </label>
+              </div>
+              <div class="grid sm:grid-cols-2 gap-2">${barisBagian}</div>
+              <ul id="atur-ringkasan" class="mt-2 text-xs text-slate-700 space-y-0.5">${ringkasan}</ul>
+              ${kosong.length ? `<p class="mt-1 text-[11px] text-amber-800">Halaman ${kosong.join(', ')} belum berisi bagian apa pun, jadi tidak dicetak.</p>` : ''}
+            </div>
+            <div class="space-y-3">
+              <label class="block text-xs">
+                <span class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Huruf tabel nilai</span>
+                <select data-atur-huruf onchange="aturCetakUbahHuruf(this.value)" class="w-full px-2 py-1.5 border rounded bg-white">
+                  <option value="otomatis" ${cfg.huruf === 'otomatis' ? 'selected' : ''}>Otomatis (kecilkan bila perlu)</option>
+                  <option value="normal" ${cfg.huruf === 'normal' ? 'selected' : ''}>Normal (ukuran tetap)</option>
+                </select>
+                <span class="block mt-1 text-[11px] text-slate-500">${cfg.huruf === 'normal' ? 'Huruf tidak dikecilkan. Bila tabel tidak muat, sisanya pindah ke lembar berikutnya.' : 'Pada tata letak selain Bawaan, huruf tabel nilai dikecilkan sedikit demi sedikit (paling kecil 10px) bila halaman tidak muat.'}</span>
+              </label>
+              <label class="block text-xs">
+                <span class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Nilai lanjut ke lembar baru mulai</span>
+                <select data-atur-putus onchange="aturCetakUbahPutus(this.value)" class="w-full px-2 py-1.5 border rounded bg-white">
+                  <option value="" ${cfg.putus ? '' : 'selected'}>Otomatis (ikut sisa ruang lembar)</option>
+                  ${(() => {
+                    const daftar = pilihanPutusAturCetak(selectedKelas);
+                    const ada = daftar.some(p => p.mapel === cfg.putus);
+                    return (cfg.putus && !ada ? `<option value="${escHtml(cfg.putus)}" selected>${escHtml(cfg.putus)}</option>` : '')
+                      + daftar.map(p => `<option value="${escHtml(p.mapel)}" ${p.mapel === cfg.putus ? 'selected' : ''}>${escHtml(p.label)}</option>`).join('');
+                  })()}
+                </select>
+                <span class="block mt-1 text-[11px] text-slate-500">${cfg.putus ? 'Semua rapor kelas ini pindah ke lembar baru tepat sebelum mapel ini (judul tabel diulang), jadi setiap rapor sama. Mapel yang belum dinilai tidak dicetak.' : 'Tabel nilai pindah ke lembar berikutnya bila lembar sudah penuh, jadi tempat pindahnya bisa berbeda antar siswa.'}</span>
+              </label>
+              <label class="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 cursor-pointer">
+                <input type="checkbox" data-atur-logo ${cfg.logo ? 'checked' : ''} onchange="aturCetakUbahLogo(this.checked)">
+                Pakai logo sekolah di latar halaman
+              </label>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p id="atur-status" class="text-xs text-slate-700 max-w-2xl" role="status">${escHtml(statusAturCetak(selectedKelas))}</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="aturCetakKembalikanBawaan()" class="px-3.5 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50">Kembalikan ke Bawaan</button>
+              <button type="button" id="atur-tombol-simpan" ${bolehSimpan ? '' : 'disabled'} onclick="tombolSimpanAturCetak(this)" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow disabled:opacity-50">
+                <i data-lucide="save" class="w-4 h-4"></i> Simpan untuk Kelas Ini (semua laptop)
+              </button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    // Peringatan di atas pratinjau bila ada halaman yang tidak muat satu lembar A4 (diisi setelah pengukuran).
+    function tampilkanPeringatanTataLetak() {
+      const el = document.getElementById('peringatan-tata-letak');
+      if (!el) return;
+      const daftar = [...document.querySelectorAll('#print-area .rapor-sheet[data-peringatan-halaman]')];
+      if (!daftar.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+      const isi = daftar.length === 1
+        ? escHtml(daftar[0].dataset.peringatanHalaman)
+        : `${daftar.length} rapor tidak muat sesuai pengaturan halaman, isinya berlanjut ke lembar berikutnya tanpa terpotong: ${daftar.slice(0, 8).map(sh => escHtml(sh.dataset.namaSiswa || '')).join(', ')}${daftar.length > 8 ? ', dan lainnya' : ''}.`;
+      el.innerHTML = `<b>Perhatian:</b> ${isi}`;
+      el.classList.remove('hidden');
+    }
+
+    // Tahap perapatan tabel nilai: ukuran huruf (px) dan apakah baris dirapatkan (spasi baris 1,25, jarak sel 2px).
+    // Ukuran asli tabel rapor SMP 12px.
+    const TAHAP_RAPAT_NILAI = [
+      { huruf: 12, rapat: false },
+      { huruf: 12, rapat: true },
+      { huruf: 11.5, rapat: true },
+      { huruf: 11, rapat: true },
+      { huruf: 10.5, rapat: true },
+      { huruf: 10, rapat: true }
+    ];
+    // Dengan tempat pindah lembar tetap, lembar sebelum tempat pindah bisa banyak sisa ruang: tabel dilonggarkan dan
+    // hurufnya dibesarkan bertahap selama kedua lembar tetap muat.
+    const TAHAP_PENUH_NILAI = [
+      { huruf: 12, rapat: false, longgar: true },
+      { huruf: 12.5, rapat: false, longgar: true },
+      { huruf: 13, rapat: false, longgar: true },
+      { huruf: 13.5, rapat: false, longgar: true }
+    ];
+    // Cadangan tambahan saat membesarkan: lembar yang meluap akan menambah satu lembar, jadi lebih hati-hati.
+    const CADANGAN_PENUH_NILAI = 25;
+    function terapkanTahapRapat(tabel, tahap) {
+      if (!tabel) return;
+      const ubahHuruf = !!(tahap && tahap.huruf !== 12);
+      tabel.style.fontSize = ubahHuruf ? `${tahap.huruf}px` : '';
+      if (!tabel.getAttribute('style')) tabel.removeAttribute('style');
+      tabel.classList.toggle('rapor-huruf-atur', ubahHuruf);
+      tabel.classList.toggle('rapor-tabel-rapat', !!(tahap && tahap.rapat));
+      tabel.classList.toggle('rapor-tabel-longgar', !!(tahap && tahap.longgar));
+    }
+
+    // Ukur setiap rapor bertata letak atur (lebar dan tinggi isi halaman cetak A4, margin 1,5 cm). Halaman yang berisi
+    // tabel nilai dirapatkan / dikecilkan hurufnya bertahap (bila huruf "Otomatis") sampai muat. Halaman yang tetap
+    // tidak muat berlanjut ke lembar berikutnya (bagian tidak terpotong) dan guru diberi peringatan. Rapor bertata letak
+    // bawaan tidak disentuh.
+    function ukurTataLetakAtur() {
+      const area = document.getElementById('print-area');
+      if (!area) return;
+      const daftarSheet = [...area.querySelectorAll('.rapor-sheet.rapor-atur')];
+      daftarSheet.forEach(sh => sh.removeAttribute('data-peringatan-halaman'));
+      if (!daftarSheet.length) { tampilkanPeringatanTataLetak(); return; }
+      const ukur = document.createElement('div');
+      ukur.setAttribute('aria-hidden', 'true');
+      ukur.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;width:180mm;font-family:"Times New Roman",Times,serif;font-size:11pt;';
+      const penggaris = document.createElement('div');
+      penggaris.style.cssText = 'height:267mm;';
+      ukur.appendChild(penggaris);
+      document.body.appendChild(ukur);
+      try {
+        const tinggiHalaman = penggaris.getBoundingClientRect().height;
+        // Cadangan untuk selisih ukuran layar dan cetak (termasuk kaki halaman), supaya tabel benar-benar tidak terpotong.
+        const cadangan = 30;
+        const salinSheet = sheet => {
+          const salinan = sheet.cloneNode(true);
+          salinan.style.padding = '0';
+          salinan.style.margin = '0';
+          salinan.style.maxWidth = 'none';
+          salinan.style.border = '0';
+          salinan.querySelectorAll('.no-print').forEach(el => el.remove());
+          ukur.appendChild(salinan);
+          return salinan;
+        };
+        daftarSheet.forEach(sheet => ukurHalamanAturRapor(sheet, salinSheet, tinggiHalaman - cadangan));
+      } finally {
+        ukur.remove();
+      }
+      tampilkanPeringatanTataLetak();
+    }
+
+    function ukurHalamanAturRapor(sheet, salinSheet, batas) {
+      const kelompok = [...sheet.querySelectorAll('.rapor-halaman-atur')];
+      const tabel = sheet.querySelector('.rapor-tabel-akademik');
+      const cfg = aturCetakKelas(sheet.dataset.kelasSiswa || selectedKelas);
+      if (tabel) { terapkanTahapRapat(tabel, null); tabel.removeAttribute('data-ukuran-huruf'); }
+      const salinan = salinSheet(sheet);
+      const kelompokSalinan = [...salinan.querySelectorAll('.rapor-halaman-atur')];
+      const tidakMuat = [];
+      kelompokSalinan.forEach(g => {
+        // Bila guru memilih tempat pindah lembar di tabel nilai, halaman ini dipakai dua lembar: yang diukur adalah
+        // bagian sebelum dan sesudah tempat pindah (judul tabel diulang di lembar kedua).
+        const putusG = g.querySelector('.rapor-putus-lembar');
+        const tinggi = () => {
+          const kotak = g.getBoundingClientRect();
+          if (!putusG) return kotak.height;
+          const y = putusG.getBoundingClientRect().top;
+          const kepala = g.querySelector('.rapor-tabel-akademik thead')?.getBoundingClientRect().height || 0;
+          return Math.max(y - kotak.top, kotak.bottom - y + kepala);
+        };
+        const tabelG = g.querySelector('.rapor-tabel-akademik');
+        let muat;
+        if (tabelG) {
+          const tahapList = cfg.huruf === 'normal' ? [TAHAP_RAPAT_NILAI[0]] : TAHAP_RAPAT_NILAI;
+          let tahapMuat = null;
+          for (const tahap of tahapList) {
+            terapkanTahapRapat(tabelG, tahap);
+            const t = tinggi();
+            if (!(t > 0) || t <= batas) { tahapMuat = t > 0 ? tahap : null; muat = true; break; }
+          }
+          if (tahapMuat === TAHAP_RAPAT_NILAI[0] && putusG) {
+            for (const tahap of TAHAP_PENUH_NILAI) {
+              terapkanTahapRapat(tabelG, tahap);
+              if (tinggi() > batas - CADANGAN_PENUH_NILAI) break;
+              tahapMuat = tahap;
+            }
+          }
+          if (tahapMuat && tahapMuat !== TAHAP_RAPAT_NILAI[0]) {
+            terapkanTahapRapat(tabel, tahapMuat);
+            tabel.setAttribute('data-ukuran-huruf', String(tahapMuat.huruf));
+          } else if (!tahapMuat) {
+            terapkanTahapRapat(tabelG, null);
+            muat = !!muat;
+          }
+        } else {
+          const t = tinggi();
+          muat = !(t > 0) || t <= batas;
+        }
+        if (!muat) tidakMuat.push(Number(g.dataset.halaman));
+      });
+      salinan.remove();
+      if (tidakMuat.length) {
+        const dikecilkan = tabel && cfg.huruf === 'otomatis' && tidakMuat.some(no => kelompok.find(g => Number(g.dataset.halaman) === no)?.querySelector('.rapor-tabel-akademik'));
+        const nomor = kelompok.map(g => Number(g.dataset.halaman));
+        const adaSesudah = tidakMuat.some(no => nomor.indexOf(no) < nomor.length - 1);
+        sheet.setAttribute('data-peringatan-halaman', `Halaman ${tidakMuat.join(' dan ')} tidak muat satu lembar A4${dikecilkan ? ' walaupun huruf tabel nilai sudah dikecilkan' : ''}. Isinya berlanjut ke lembar berikutnya tanpa terpotong${adaSesudah ? ', dan halaman sesudahnya tetap mulai di lembar baru, jadi rapor ini memakai lebih banyak lembar' : ''}. ${cfg.huruf === 'normal' && tabel ? 'Pilih huruf tabel Otomatis atau pindahkan' : 'Pindahkan'} beberapa bagian ke halaman lain bila ingin setiap halaman pas satu lembar.`);
+      }
     }
 
     // Notifikasi yang jelas terlihat (pojok atas tengah, di atas jendela TP).
@@ -4733,10 +5118,23 @@
         pilihan: [...struktur.pilihan, ...struktur.muatanLokal].filter(m => isNilaiMapelTerisi(nilaiRaporSiswa(s, m))),
         layanan: struktur.layanan.filter(m => isNilaiMapelTerisi(nilaiRaporSiswa(s, m)))
       };
-      const renderRows = (list, startNo) => list.map((mapel, i) => {
+      // Atur Halaman Cetak: tabel nilai lanjut ke lembar baru mulai mapel pilihan guru (bukan baris pertama tabel).
+      // Hanya berlaku pada tata letak atur; tata letak bawaan tidak berubah.
+      const aturCetak = aturCetakKelas(s.kelas);
+      const tataLetakAtur = !aturCetakTataLetakBawaan(aturCetak);
+      const mapelPutusLembar = tataLetakAtur ? (aturCetak.putus || '') : '';
+      let adaBarisNilai = false;
+      const putusDi = mapel => {
+        const putus = !!mapelPutusLembar && adaBarisNilai && mapel === mapelPutusLembar;
+        adaBarisNilai = true;
+        return putus;
+      };
+      const renderRows = (list, startNo, cekPutus = false) => list.map((mapel, i) => {
         const data = nilaiRaporSiswa(s, mapel);
+        // Baris pertama kelompok diperiksa lewat judul kelompok (judul ikut pindah lembar).
+        const putus = cekPutus && i > 0 && putusDi(mapel);
         return `
-          <tr>
+          <tr${putus ? ' class="rapor-putus-lembar"' : ''}>
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
             <td class="border border-black px-2 py-1.5">${labelMapelCetak(mapel, s)}</td>
             <td class="border border-black px-2 py-1.5 text-center font-bold">${nilaiAkhirTerisi(data) ?? '-'}</td>
@@ -4756,14 +5154,14 @@
             </thead>
             <tbody>${rows}</tbody>
           </table>`;
-      const judulKelompok = judul => `<tr class="rapor-kelompok"><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">${judul}</td></tr>`;
-      const wajib = mapelTerisi.wajib.length ? judulKelompok('Kelompok Mata Pelajaran Wajib') + renderRows(mapelTerisi.wajib, 1) : '';
-      const pilihan = mapelTerisi.pilihan.length ? judulKelompok('Mata Pelajaran Pilihan &amp; Bahasa Mandarin') + renderRows(mapelTerisi.pilihan, mapelTerisi.wajib.length + 1) : '';
+      const judulKelompok = (judul, putus = false) => `<tr class="rapor-kelompok${putus ? ' rapor-putus-lembar' : ''}"><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">${judul}</td></tr>`;
+      const renderKelompok = (judul, list, startNo) => judulKelompok(judul, putusDi(list[0])) + renderRows(list, startNo, true);
+      const wajib = mapelTerisi.wajib.length ? renderKelompok('Kelompok Mata Pelajaran Wajib', mapelTerisi.wajib, 1) : '';
+      const pilihan = mapelTerisi.pilihan.length ? renderKelompok('Mata Pelajaran Pilihan &amp; Bahasa Mandarin', mapelTerisi.pilihan, mapelTerisi.wajib.length + 1) : '';
       const nilaiAkademik = wajib + pilihan || '<tr><td colspan="4" class="border border-black px-2 py-3 text-center italic">Nilai mata pelajaran akademik belum diisi.</td></tr>';
 
-      const halamanNilaiHtml = `
-        <div class="rapor-sheet rapor-hal-nilai bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
-          <div class="text-center border-b-2 border-black pb-3 mb-5">
+      // Potongan rapor (dipakai tata letak bawaan dan tata letak Atur Halaman Cetak).
+      const htmlKopNilai = `<div class="text-center border-b-2 border-black pb-3 mb-5">
             <h2 class="text-base font-bold uppercase tracking-wide">LAPORAN HASIL BELAJAR (RAPOR)</h2>
             <h3 class="text-sm font-bold uppercase">${db.sekolah.nama}</h3>
           </div>
@@ -4785,23 +5183,17 @@
               <td class="py-0.5">Alamat Sekolah</td><td>:</td><td>${db.sekolah.alamat}</td>
               <td class="py-0.5">Tahun Pelajaran</td><td>:</td><td>${si.tahun}</td>
             </tr>
-          </table>
-
-          <p class="font-bold text-xs mb-1.5">A. NILAI AKADEMIK</p>
-          ${renderTabelNilai(nilaiAkademik)}
-        </div>
-        <div class="rapor-sheet rapor-lanjutan bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
-          ${(mapelTerisi.layanan.length && pakaiBagian('nilai')) ? `
-            <div class="rapor-bk">
+          </table>`;
+      const htmlTabelA = `<p class="font-bold text-xs mb-1.5">A. NILAI AKADEMIK</p>
+          ${renderTabelNilai(nilaiAkademik)}`;
+      const htmlBk = `<div class="rapor-bk">
               ${renderTabelNilai(judulKelompok('Layanan Bimbingan dan Konseling') + renderRows(mapelTerisi.layanan, mapelTerisi.wajib.length + mapelTerisi.pilihan.length + 1))}
-            </div>` : ''}
-          ${pakaiBagian('akhir') ? `<div class="rapor-penutup">
-          <div class="border-b-2 border-black pb-2 mb-4">
+            </div>`;
+      const htmlKopLanjutan = `<div class="border-b-2 border-black pb-2 mb-4">
             <h2 class="text-sm font-bold uppercase">Lanjutan Rapor</h2>
             <p class="text-xs">${s.nama} · Kelas ${s.kelas}</p>
-          </div>
-          <div class="grid grid-cols-2 gap-4 mb-5 text-xs">
-            <div>
+          </div>`;
+      const htmlEkskul = `<div>
               <p class="font-bold mb-1.5">B. EKSTRAKURIKULER</p>
               <table class="w-full border-collapse border border-black">
                 <thead>
@@ -4820,32 +5212,27 @@
                   </tr>`).join('')}
                 </tbody>
               </table>
-            </div>
-            <div>
+            </div>`;
+      const htmlAbsen = `<div>
               <p class="font-bold mb-1.5">C. KETIDAKHADIRAN</p>
               <table class="w-full border-collapse border border-black">
                 <tr><td class="border border-black px-2 py-1">Sakit</td><td class="border border-black px-2 py-1 w-24 text-center">${teksAbsensiRapor(s.absensi.sakit)}</td></tr>
                 <tr><td class="border border-black px-2 py-1">Izin</td><td class="border border-black px-2 py-1 text-center">${teksAbsensiRapor(s.absensi.izin)}</td></tr>
                 <tr><td class="border border-black px-2 py-1">Tanpa Keterangan</td><td class="border border-black px-2 py-1 text-center">${teksAbsensiRapor(s.absensi.alpa)}</td></tr>
               </table>
-            </div>
-          </div>
-
-          <p class="font-bold text-xs mb-1.5">D. CATATAN WALI KELAS</p>
+            </div>`;
+      const htmlCatatan = `<p class="font-bold text-xs mb-1.5">D. CATATAN WALI KELAS</p>
           <div class="border border-black p-2.5 text-xs mb-4 min-h-[45px]">
             ${s.catatanWalas}
-          </div>
-
-          <p class="font-bold text-xs mb-1.5">E. TANGGAPAN ORANG TUA / WALI</p>
-          <div class="border border-black p-2.5 text-xs mb-4 min-h-[45px]"></div>
-
-          ${(si.semester === "Genap" && s.kenaikan) ? `
+          </div>`;
+      const htmlTanggapan = `<p class="font-bold text-xs mb-1.5">E. TANGGAPAN ORANG TUA / WALI</p>
+          <div class="border border-black p-2.5 text-xs mb-4 min-h-[45px]"></div>`;
+      const htmlKenaikan = (si.semester === "Genap" && s.kenaikan) ? `
           <div class="border-2 border-black p-2.5 text-xs mb-6">
             <p class="font-bold">KEPUTUSAN:</p>
             <p>Berdasarkan hasil yang dicapai pada Semester 1 dan 2, peserta didik ditetapkan: <b>${s.kenaikan}</b></p>
-          </div>` : '<div class="mb-4"></div>'}
-
-          ${(() => {
+          </div>` : '<div class="mb-4"></div>';
+      const htmlTtd = (() => {
             const walasInfo = getWalasInfoForKelas(s.kelas);
             const showDigital = db.sekolah.useDigitalSign !== false;
             // TTD dan stempel mengikuti ukuran ruang tanda tangan (lihat gambarTtdRapor/gambarStempelRapor).
@@ -4881,10 +5268,73 @@
                 </div>
               </div>
             `;
-          })()}
+          })();
+
+      const halamanNilaiHtml = `
+        <div class="rapor-sheet rapor-hal-nilai bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+          ${htmlKopNilai}
+
+          ${htmlTabelA}
+        </div>
+        <div class="rapor-sheet rapor-lanjutan bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+          ${(mapelTerisi.layanan.length && pakaiBagian('nilai')) ? `
+            ${htmlBk}` : ''}
+          ${pakaiBagian('akhir') ? `<div class="rapor-penutup">
+          ${htmlKopLanjutan}
+          <div class="grid grid-cols-2 gap-4 mb-5 text-xs">
+            ${htmlEkskul}
+            ${htmlAbsen}
+          </div>
+
+          ${htmlCatatan}
+
+          ${htmlTanggapan}
+
+          ${htmlKenaikan}
+
+          ${htmlTtd}
           </div>` : ''}
         </div>
       `;
+
+      if (tataLetakAtur) {
+        // Tata letak dari menu Atur Halaman Cetak: tiap halaman laporan berisi bagian yang dipilih guru, berurutan
+        // seperti rapor biasa, dalam satu lembar layar. Kop dan identitas siswa di halaman laporan pertama; halaman
+        // berikutnya diawali judul "Lanjutan Rapor". B dan C di halaman yang sama tetap berdampingan.
+        const awal = includeCoverBiodata && isKelasAwal(s.kelas);
+        const pilihMassal = no => !halaman || halaman[`hal${no}`] !== false;
+        const halamanPakai = halamanTerpakaiAturCetak(aturCetak);
+        const blokHalaman = no => {
+          const ada = key => aturCetak.halaman[key] === no;
+          const isi = [];
+          if (ada('A')) isi.push(htmlTabelA.replace('class="rapor-nilai ', 'class="rapor-nilai rapor-tabel-akademik '));
+          if (ada('BK') && mapelTerisi.layanan.length) isi.push(htmlBk);
+          if (ada('B') && ada('C')) isi.push(`<div class="rapor-blok-atur grid grid-cols-2 gap-4 mb-5 text-xs" data-bagian="B C">${htmlEkskul}${htmlAbsen}</div>`);
+          else {
+            if (ada('B')) isi.push(`<div class="rapor-blok-atur text-xs mb-5" data-bagian="B">${htmlEkskul}</div>`);
+            if (ada('C')) isi.push(`<div class="rapor-blok-atur text-xs mb-5" data-bagian="C">${htmlAbsen}</div>`);
+          }
+          if (ada('D')) isi.push(`<div class="rapor-blok-atur" data-bagian="D">${htmlCatatan}</div>`);
+          if (ada('E')) isi.push(`<div class="rapor-blok-atur" data-bagian="E">${htmlTanggapan}</div>`);
+          if (ada('T')) isi.push(`<div class="rapor-blok-atur" data-bagian="T">${htmlKenaikan}${htmlTtd}</div>`);
+          return isi.join('\n');
+        };
+        const isiHalaman = halamanPakai.filter(pilihMassal)
+          .map(no => ({ no, isi: blokHalaman(no) }))
+          .filter(h => h.isi || h.no === halamanPakai[0]);
+        const isi = isiHalaman.map((h, i) => `
+          ${i ? `<div class="no-print rapor-pemisah-halaman my-6 border-t-2 border-dashed border-slate-300 text-center"><span class="relative -top-2.5 bg-white px-2 text-[11px] font-semibold text-slate-500" style="font-family: Inter, Arial, sans-serif;">Halaman ${h.no} (lembar baru saat dicetak)</span></div>` : ''}
+          <div class="rapor-halaman-atur${i ? '' : ' rapor-halaman-atur-awal'}" data-halaman="${h.no}">
+            ${h.no === halamanPakai[0] ? `${htmlKopNilai}\n` : `${htmlKopLanjutan}\n`}
+            ${h.isi}
+          </div>`).join('');
+        return `
+          ${awal && pakaiBagian('sampul') ? buildSampulKelas10Html(s) : ''}
+          ${awal && pakaiBagian('biodata') ? buildBiodataKelas10Html(s) : ''}
+          ${isi ? `<div class="rapor-sheet rapor-atur bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" data-nama-siswa="${escHtml(s.nama || '')}" data-kelas-siswa="${escHtml(s.kelas || '')}" style="font-family: 'Times New Roman', serif;">${isi}
+          </div>` : ''}
+        `;
+      }
 
       if (halaman) {
         // Cetak Massal: hanya lembar yang dipilih. Lembar lanjutan tanpa BK dan tanpa bagian B dst. dibuang.
@@ -4919,7 +5369,7 @@
       { key: 'akhir', label: 'B sampai Tanda Tangan', ket: 'Ekstrakurikuler, ketidakhadiran, catatan wali kelas, tanggapan orang tua, tanda tangan' }
     ];
     let showCetakMassalPanel = false;
-    const cetakMassal = { kelas: null, nis: new Set(), halaman: { sampul: true, biodata: true, nilai: true, akhir: true } };
+    const cetakMassal = { kelas: null, nis: new Set(), halaman: { sampul: true, biodata: true, nilai: true, akhir: true, hal1: true, hal2: true, hal3: true, hal4: true } };
 
     function siapkanCetakMassal(siswaList) {
       if (cetakMassal.kelas !== selectedKelas) {
@@ -4932,9 +5382,17 @@
       }
     }
 
+    // Pilihan halaman cetak massal mengikuti menu Atur Halaman Cetak: tata letak bawaan memakai "A. Nilai Akademik"
+    // + "B sampai Tanda Tangan"; tata letak lain memakai Laporan Halaman 1, 2, dst.
     function bagianCetakBerlaku(kelas) {
       const awal = isKelasAwal(kelas);
-      return BAGIAN_CETAK_RAPOR.filter(b => !b.khususAwal || awal);
+      const cfg = aturCetakKelas(kelas);
+      const bawaan = aturCetakTataLetakBawaan(cfg);
+      const dasar = BAGIAN_CETAK_RAPOR.filter(b => b.khususAwal ? awal : bawaan);
+      if (bawaan) return dasar;
+      return [...dasar, ...halamanTerpakaiAturCetak(cfg).map(no => ({
+        key: `hal${no}`, label: `Laporan Halaman ${no}`, ket: teksBagianHalaman(cfg, no)
+      }))];
     }
 
     function labelBagianTerpilih(kelas, halaman) {
@@ -4966,6 +5424,7 @@
           <div>
             <p class="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Halaman yang dicetak</p>
             <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">${bagianHtml}</div>
+            <p class="mt-1.5 text-[11px] text-slate-500">Isi tiap halaman mengikuti menu <button type="button" onclick="toggleAturHalamanPanel()" class="underline font-semibold">Atur Halaman Cetak</button>.</p>
           </div>
           <div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -5025,7 +5484,7 @@
 
     function toggleCetakMassalPanel() {
       showCetakMassalPanel = !showCetakMassalPanel;
-      if (showCetakMassalPanel) { showTtdPanel = false; showBiodataK10Panel = false; }
+      if (showCetakMassalPanel) { showTtdPanel = false; showBiodataK10Panel = false; showAturHalamanPanel = false; }
       renderCetakRapor(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -5057,14 +5516,14 @@
 
     function toggleTtdPanel() {
       showTtdPanel = !showTtdPanel;
-      if (showTtdPanel) { showBiodataK10Panel = false; showCetakMassalPanel = false; }
+      if (showTtdPanel) { showBiodataK10Panel = false; showCetakMassalPanel = false; showAturHalamanPanel = false; }
       renderCetakRapor(document.getElementById('main-content'));
       lucide.createIcons();
     }
 
     function toggleBiodataK10Panel() {
       showBiodataK10Panel = !showBiodataK10Panel;
-      if (showBiodataK10Panel) { showTtdPanel = false; showCetakMassalPanel = false; }
+      if (showBiodataK10Panel) { showTtdPanel = false; showCetakMassalPanel = false; showAturHalamanPanel = false; }
       renderCetakRapor(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -5278,15 +5737,14 @@
                 </button>
                 <input type="file" id="foto-massal-input" accept=".zip,image/*" multiple class="hidden" onchange="handleImportFotoMassal(event)">
               ` : ''}
-              <label class="px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer" title="Logo Yayasan Filadelfia samar di belakang setiap halaman rapor kelas ini">
-                <input type="checkbox" data-logo-latar ${aturCetakKelas(selectedKelas).logo ? 'checked' : ''} ${bolehKelasWalas(selectedKelas) ? '' : 'disabled'} onchange="aturCetakUbahLogo(this.checked)" class="rounded">
-                Logo latar
-              </label>
               <button onclick="toggleTtdPanel()" class="px-3.5 py-2.5 ${showTtdPanel ? 'bg-amber-600 text-white' : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                 <i data-lucide="pen-tool" class="w-4 h-4"></i> Tanda Tangan Digital (${hasKepsekTtd && hasWalasTtd ? 'Siap' : 'Atur'})
               </button>
               <button onclick="cetakRaporSatuan()" class="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow">
                 <i data-lucide="printer" class="w-4 h-4"></i> Cetak Siswa Ini
+              </button>
+              <button type="button" onclick="toggleAturHalamanPanel()" class="px-3.5 py-2.5 ${showAturHalamanPanel ? 'bg-teal-700 text-white' : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                <i data-lucide="layout-template" class="w-4 h-4"></i> Atur Halaman Cetak${aturCetakTataLetakBawaan(aturCetakKelas(selectedKelas)) && aturCetakKelas(selectedKelas).logo ? '' : ' (Diubah)'}
               </button>
               <button onclick="toggleCetakMassalPanel()" class="px-3.5 py-2.5 ${showCetakMassalPanel ? 'bg-blue-700 text-white' : 'bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                 <i data-lucide="files" class="w-4 h-4"></i> Cetak Massal (Pilih Siswa &amp; Halaman)
@@ -5298,8 +5756,6 @@
           </div>
 
           ${GAS_WEB_APP_URL ? `<p class="mt-3 text-xs text-slate-600" data-sumber-nilai-rapor>Nilai akhir di rapor diambil dari nilai yang sudah disimpan guru ke Google Sheets${syncTerakhirMs ? `, dimuat ${escHtml(new Date(syncTerakhirMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB` : ''}; draf yang belum disimpan tidak ikut tercetak. Jika guru baru saja menekan Simpan Nilai, tekan Muat Ulang Nilai sebelum mencetak.</p>` : ''}
-
-          <p class="mt-2 text-xs text-slate-600 empty:hidden" data-status-atur-cetak role="status">${escHtml(statusAturCetak())}</p>
 
           <div class="no-print mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 flex items-start gap-2" data-catatan-setelan-cetak>
             <i data-lucide="info" class="w-4 h-4 mt-0.5 shrink-0 text-amber-700"></i>
@@ -5436,6 +5892,8 @@
           </div>
           ` : ''}
 
+          ${showAturHalamanPanel ? htmlPanelAturHalaman() : ''}
+
           ${showCetakMassalPanel ? htmlPanelCetakMassal(siswaList) : ''}
 
           ${showTtdPanel ? `
@@ -5571,6 +6029,8 @@
             Kembali ke Tampilan 1 Siswa
           </button>
         </div>
+
+        <div id="peringatan-tata-letak" class="hidden no-print max-w-4xl mx-auto mb-4 p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-950" role="status"></div>
 
         <div id="print-area" class="space-y-8"></div>
       `;
@@ -5831,7 +6291,7 @@
         `;
       }).join('');
       const areaCetak = document.getElementById('print-area');
-      // Logo latar mengikuti pengaturan kelas (saklar Logo latar di Cetak Rapor).
+      // Logo latar mengikuti pengaturan kelas (menu Atur Halaman Cetak).
       areaCetak.classList.toggle('tanpa-logo-latar', !!siswaList.length && !aturCetakKelas(siswaList[0].kelas).logo);
       areaCetak.innerHTML = siswaList.map((s, idx) => `
         <div class="rapor-paket rapor-paket-${idx} space-y-8">
@@ -5843,6 +6303,7 @@
           ${buildSingleRaporHtml(s, true, halaman)}
         </div>
       `).join('');
+      ukurTataLetakAtur();
       pasangLogoLatarPratinjau();
     }
 

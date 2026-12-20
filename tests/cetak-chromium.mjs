@@ -1,8 +1,13 @@
 // Uji Chromium (tanpa layar) menu Cetak Rapor: dibuka sebagai admin, wali kelas, dan guru mapel lewat formulir
-// login dengan Apps Script tiruan; setiap panel baru (Tanda Tangan Digital, Biodata, Cetak Massal, Logo latar,
-// Muat Ulang Nilai, Impor Foto Massal dari ZIP) dijalankan dan tidak boleh ada pageerror.
+// login dengan Apps Script tiruan; setiap panel baru (Tanda Tangan Digital, Biodata, Cetak Massal, Atur Halaman Cetak
+// dan logo latar, Muat Ulang Nilai, Impor Foto Massal dari ZIP) dijalankan dan tidak boleh ada pageerror.
+// Atur Halaman Cetak juga diuji dengan PDF sungguhan: rapor berdeskripsi panjang yang tadinya 4 halaman laporan
+// (BK sendirian di halaman 3) menjadi 3 halaman dengan pilihan "BK bersama bagian akhir".
 // Impor foto memakai ZIP berisi PNG asli, jadi pembacaan ZIP dan pengecilan lewat kanvas ikut teruji.
-// Jalankan: CHROMIUM=/jalur/chromium PLAYWRIGHT=/jalur/playwright-core/index.mjs node tests/cetak-chromium.mjs [index.html]
+// Jalankan: CHROMIUM=/jalur/chromium PLAYWRIGHT=/jalur/playwright-core/index.mjs TW_CSS=/jalur/tailwind.css \
+//   node tests/cetak-chromium.mjs [index.html]
+// TW_CSS = CSS Tailwind hasil kompilasi untuk index.html (pengganti CDN). Tanpa TW_CSS, uji jumlah halaman PDF dilewati
+// karena tata letak tanpa Tailwind tidak sama dengan aplikasi.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,6 +69,8 @@ const gas = body => {
   }
 };
 
+const twCss = process.env.TW_CSS ? fs.readFileSync(process.env.TW_CSS, 'utf8') : '';
+const twJs = `(()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(twCss)};(document.head||document.documentElement).appendChild(s);})();`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/tmp/chromium', args: ['--no-sandbox'] });
 async function sesi(username, langkah) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -80,7 +87,7 @@ async function sesi(username, langkah) {
       return r.fulfill({ contentType: 'application/json', body: JSON.stringify(gas(body)) });
     }
     if (u.startsWith('https://unpkg.com/lucide')) return r.fulfill({ contentType: 'text/javascript', body: 'window.lucide={createIcons(){}}' });
-    if (u.startsWith('https://cdn.tailwindcss.com')) return r.fulfill({ contentType: 'text/javascript', body: '' });
+    if (u.startsWith('https://cdn.tailwindcss.com')) return r.fulfill({ contentType: 'text/javascript', body: twJs });
     return r.abort();
   });
   await page.goto('http://localhost:3000/');
@@ -110,12 +117,16 @@ await sesi('admin.smp', async page => {
   await page.locator('#cetak-massal-panel button', { hasText: 'Pratinjau Terpilih' }).click();
   await page.waitForTimeout(200);
   cek(await page.locator('#print-area .rapor-paket').count() === 2, 'Admin: Pratinjau Terpilih menampilkan 2 siswa');
-  await page.locator('[data-logo-latar]').uncheck();
+  await klik(page, 'Atur Halaman Cetak');
+  cek(await page.locator('#atur-halaman-panel').count() === 1, 'Admin: panel Atur Halaman Cetak terbuka');
+  await page.locator('[data-atur-logo]').uncheck();
+  await page.waitForTimeout(150);
+  await page.locator('#atur-tombol-simpan').click();
   await page.waitForTimeout(300);
   cek(tp.some(t => t.mapel === '__erapor_atur_cetak_v1__' && t.kelas === 'VII A'), 'Admin: saklar Logo latar tersimpan ke Apps Script tiruan');
   await klik(page, 'Muat Ulang Nilai');
   await page.waitForTimeout(400);
-  cek(await page.locator('[data-logo-latar]').isChecked() === false, 'Admin: setelah Muat Ulang Nilai logo latar tetap mati');
+  cek(await page.locator('[data-atur-logo]').isChecked() === false, 'Admin: setelah Muat Ulang Nilai logo latar tetap mati');
   // Impor foto massal dari ZIP (PNG asli, dikecilkan lewat kanvas ke JPEG 240x320).
   await page.setInputFiles('#foto-massal-input', fileZip);
   await page.waitForFunction(() => { const s = db.siswa.find(x => x.nis === '1301'); return !!(s && s.biodata && s.biodata.foto); }, null, { timeout: 10000 });
@@ -131,13 +142,36 @@ await sesi('noni', async page => {
   await page.evaluate(() => navigate('cetak-rapor'));
   await page.waitForTimeout(300);
   cek(await page.evaluate(() => selectedKelas) === 'VII A' && await page.locator('#print-area .rapor-sheet').count() > 0, 'Walas: Cetak Rapor kelas binaan tampil');
-  cek(await page.locator('[data-logo-latar]').isChecked() === false, 'Walas: memakai pengaturan logo latar dari admin');
+  cek(await page.evaluate(() => document.getElementById('print-area').classList.contains('tanpa-logo-latar')), 'Walas: memakai pengaturan logo latar dari admin');
   await klik(page, 'Tanda Tangan Digital');
   await klik(page, 'Cetak Massal');
   cek(await page.locator('#cetak-massal-panel [data-cm-nis]').count() === 2, 'Walas: Cetak Massal berisi siswa VII A');
-  await page.locator('[data-logo-latar]').check();
+  await klik(page, 'Atur Halaman Cetak');
+  await page.locator('[data-atur-logo]').check();
+  await page.waitForTimeout(150);
+  await page.locator('#atur-tombol-simpan').click();
   await page.waitForTimeout(300);
   cek(JSON.parse(tp.find(t => t.mapel === '__erapor_atur_cetak_v1__' && t.kelas === 'VII A').deskripsi_tp.replace(/^\d+\/\d+\|/, '')).oleh === 'noni', 'Walas: dapat mengubah logo latar kelasnya');
+  // Deskripsi panjang: rapor 4 halaman laporan dengan BK sendirian di halaman 3.
+  await page.evaluate(() => {
+    const st = getStrukturKurikulumSmp('VII A');
+    const s = db.siswa.find(x => x.nis === '1301');
+    [...st.wajib, ...st.pilihan, ...st.muatanLokal].slice(0, 13).forEach((m, j) => {
+      s.nilaiMapel[m] = { nilai: 75 + j, deskripsi: 'Menunjukkan penguasaan yang baik dalam materi pokok dan penerapannya dalam kehidupan sehari-hari, '.repeat(4 + (j % 2)) + 'akhir.' };
+    });
+    s.nilaiMapel[st.layanan[0]] = { nilai: 85, deskripsi: 'Peserta didik mampu mengenali potensi diri.' };
+    updatePreviewRapor('1301');
+  });
+  const halamanPdf = async () => { await page.waitForTimeout(300); const pdf = await page.pdf({ preferCSSPageSize: true, format: 'A4' }); return (pdf.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g) || []).length; };
+  if (!twCss) { console.log('lewati - uji jumlah halaman PDF (TW_CSS tidak diberikan)'); return; }
+  const sebelum = await halamanPdf();
+  cek(sebelum === 6, `Deskripsi panjang, tata letak bawaan: sampul + identitas + 4 halaman laporan (${sebelum})`);
+  await page.locator('[data-atur-preset="bk-akhir"]').click();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { document.getElementById('select-siswa-rapor').value = '1301'; updatePreviewRapor('1301'); });
+  const sesudah = await halamanPdf();
+  cek(sesudah === 5, `BK bersama bagian akhir: 3 halaman laporan (${sesudah})`);
+  cek(await page.locator('#print-area .rapor-sheet.rapor-atur').count() === 1 && (await page.locator('#peringatan-tata-letak').textContent()).includes('tidak muat'), 'Pratinjau tata letak atur dan peringatan halaman 1 tidak muat');
 });
 await sesi('guru1', async page => {
   cek(await bisaCetak(page) === false, 'Guru mapel: menu Cetak Rapor tidak tersedia');

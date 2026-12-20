@@ -1,6 +1,6 @@
 // Uji logo latar rapor (port e-Rapor SMK PR #2, #3, #23): watermark logo Yayasan Filadelfia di setiap halaman cetak,
-// satu logo per halaman di pratinjau, dan saklar "Logo latar" per kelas yang tersimpan ke tab TP
-// (baris khusus __erapor_atur_cetak_v1__) hanya dari admin atau wali kelas itu.
+// satu logo per halaman di pratinjau, dan pilihan "Pakai logo sekolah di latar halaman" (menu Atur Halaman Cetak)
+// per kelas yang tersimpan ke tab TP (baris khusus __erapor_atur_cetak_v1__) hanya dari admin atau wali kelas itu.
 // Jalankan: node tests/logo-latar.mjs [index.html]   (butuh jsdom@26)
 import { bacaHtml, buatServer, perangkat, login, pencatat, sleep } from './_bantu-cetak.mjs';
 
@@ -22,6 +22,9 @@ const { cek, selesai } = pencatat();
 const baris = () => sv.tp.filter(t => t.mapel === KEY);
 const buka = async (p, kelas) => { p.ev(`selectedKelas = '${kelas}'; navigate('cetak-rapor'); cetakRaporSekelas();`); await sleep(30); };
 const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('tanpa-logo-latar');
+// Ubah logo di panel Atur Halaman Cetak lalu tekan Simpan untuk Kelas Ini.
+const ubahLogo = async (p, pakai) => { p.ev(`showAturHalamanPanel = true; aturCetakUbahLogo(${pakai})`); await p.ev('tombolSimpanAturCetak()'); await sleep(20); };
+const status = p => p.doc.getElementById('atur-status')?.textContent || '';
 
 // 0. Gaya watermark dan elemennya ada; logo sama dengan logo sekolah e-Rapor SMK (Yayasan Filadelfia).
 {
@@ -34,17 +37,21 @@ const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('ta
   await login(p, 'noni');
   await buka(p, 'VII A');
   cek(!tanpaLogo(p), 'Bawaan: logo latar dipakai');
-  const kotak = p.doc.querySelector('[data-logo-latar]');
-  cek(!!kotak && kotak.checked && !kotak.disabled, 'Walas: saklar Logo latar tampil, tercentang, dapat diubah');
-  // 2. Walas mematikan logo: langsung berlaku dan tersimpan ke database.
-  await p.ev('aturCetakUbahLogo(false)');
+  p.ev('toggleAturHalamanPanel()');
+  const kotak = p.doc.querySelector('[data-atur-logo]');
+  cek(!!kotak && kotak.checked, 'Walas: pilihan logo latar di Atur Halaman Cetak, tercentang');
+  // 2. Walas mematikan logo: pratinjau langsung berubah, lalu disimpan ke database.
+  p.ev('aturCetakUbahLogo(false)');
+  cek(tanpaLogo(p) && p.doc.querySelector('[data-atur-logo]').checked === false && status(p).includes('belum disimpan'), 'Logo dimatikan: pratinjau langsung berubah, status belum disimpan');
+  cek(baris().length === 0, 'Belum disimpan: belum ada baris di database');
+  await p.ev('tombolSimpanAturCetak()');
   await sleep(30);
   cek(tanpaLogo(p), 'Logo dimatikan: pratinjau memakai tanpa-logo-latar');
   cek(p.doc.querySelectorAll('#print-area .rapor-logo-layar').length === 0, 'Logo dimatikan: tidak ada logo pratinjau');
   const b = baris();
   const data = b.length ? JSON.parse(b[0].deskripsi_tp.replace(/^\d+\/\d+\|/, '')) : null;
   cek(b.length === 1 && b[0].kelas === 'VII A' && b[0].teacher_key === '__erapor__' && data?.logo === false && data?.oleh === 'noni' && !!data?.waktu, 'Tersimpan sebagai baris khusus kelas VII A (oleh, waktu)');
-  cek(p.doc.querySelector('[data-status-atur-cetak]').textContent.includes('tersimpan di database'), 'Status: tersimpan di database');
+  cek(status(p).includes('tersimpan di database'), 'Status: tersimpan di database');
   cek(!p.ev('JSON.stringify(db.tpList)').includes(KEY), 'Baris pengaturan tidak masuk daftar TP');
   p.close();
 }
@@ -53,12 +60,13 @@ const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('ta
   const p = await perangkat(html, sv, { nama: 'ADM', galat });
   await login(p, 'admin.smp');
   await buka(p, 'VII A');
-  cek(tanpaLogo(p) && !p.doc.querySelector('[data-logo-latar]').checked, 'Perangkat lain: VII A tanpa logo latar');
+  p.ev('showAturHalamanPanel = true'); await buka(p, 'VII A');
+  cek(tanpaLogo(p) && !p.doc.querySelector('[data-atur-logo]').checked, 'Perangkat lain: VII A tanpa logo latar');
   await buka(p, 'VIII A');
   cek(!tanpaLogo(p), 'Kelas lain tidak terpengaruh');
   // Admin menyalakan lagi VII A.
   await buka(p, 'VII A');
-  await p.ev('aturCetakUbahLogo(true)');
+  await ubahLogo(p, true);
   const data = JSON.parse(baris()[0].deskripsi_tp.replace(/^\d+\/\d+\|/, ''));
   cek(data.logo === true && data.oleh === 'admin.smp' && !tanpaLogo(p), 'Admin dapat menyalakan kembali logo latar');
   p.close();
@@ -68,6 +76,7 @@ const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('ta
   const p = await perangkat(html, sv, { nama: 'W1', galat });
   await login(p, 'budi');
   p.ev(`selectedKelas = 'VII A'; aturCetakUbahLogo(false)`);
+  await p.ev('simpanAturCetakKelas()');
   await sleep(30);
   cek(JSON.parse(baris()[0].deskripsi_tp.replace(/^\d+\/\d+\|/, '')).logo === true, 'Walas VIII A tidak dapat mengubah VII A');
   p.close();
@@ -85,8 +94,8 @@ const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('ta
   const p = await perangkat(html, sv, { nama: 'W3', galat });
   await login(p, 'noni');
   await buka(p, 'VII A');
-  await p.ev('aturCetakUbahLogo(false)');
-  cek(tanpaLogo(p) && p.doc.querySelector('[data-status-atur-cetak]').textContent.includes('belum tersimpan'), 'Server gagal: berlaku sementara dengan pesan');
+  await ubahLogo(p, false);
+  cek(tanpaLogo(p) && status(p).includes('belum tersimpan'), 'Server gagal: berlaku sementara dengan pesan');
   sv.mati = false;
   p.close();
 }
@@ -96,7 +105,7 @@ const tanpaLogo = p => p.doc.getElementById('print-area').classList.contains('ta
   p.ev(`db.users = ${JSON.stringify(users)}; db.siswa = [{ nis: '1301', nisn: '1', nama: 'A', kelas: 'VII A', nilaiMapel: {} }];`);
   p.ev(`currentUser = { nama: 'Noni', role: 'walas', ampu: 'Wali Kelas VII A', semester: '2026/2027 Ganjil', loginUsername: 'noni' }`);
   await buka(p, 'VII A');
-  await p.ev('aturCetakUbahLogo(false)');
+  await ubahLogo(p, false);
   const cache = JSON.parse(p.ev("localStorage.getItem('erapor_smp_atur_cetak_v1')") || '{}');
   cek(cache['VII A']?.logo === false && cache['VII A']?.sumber === 'browser' && tanpaLogo(p), 'Mode lokal: tersimpan di browser');
   p.close();
