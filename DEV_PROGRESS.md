@@ -37,3 +37,11 @@
 - Perubahan cetak bawaan yang disengaja: logo latar tampil di semua halaman (SMK juga bawaan nyala). Teks dan jumlah halaman tidak berubah (20/9/6, teks PDF identik). Dengan logo dimatikan, HTML `#print-area` identik dengan sebelum fitur ini. Contoh: `/tmp/out/a1-png/logo-latar-cetak-*.png`, `/tmp/out/a1-png/logo-latar-pratinjau-*.png`.
 - Beda dengan SMK: SMK menyimpan pengaturan cetak lewat `addTP`; SMP lewat `saveTpScope` (satu lingkup per kelas, menimpa).
 - Uji: `node tests/logo-latar.mjs index.html` (19 cek).
+
+### Cetak Massal: pilih siswa dan halaman (port SMK PR #9)
+- Tombol **Cetak Massal (Pilih Siswa & Halaman)** di Cetak Rapor membuka panel: centang siswa (Pilih Semua / Kosongkan) dan halaman yang dicetak, lalu **Pratinjau Terpilih** atau **Cetak Terpilih**. Pilihan tersimpan selama sesi; ganti kelas = semua siswa kelas itu tercentang lagi.
+- Halaman disesuaikan dengan rapor SMP: **Sampul** dan **Identitas Peserta Didik** (hanya kelas VII), **A. Nilai Akademik** (identitas singkat, tabel nilai, dan Layanan BK), **B sampai Tanda Tangan** (ekskul, ketidakhadiran, catatan wali kelas, tanggapan orang tua, kenaikan di semester Genap, tanda tangan). SMK memakai "A. Nilai Akademik dan B. PKL" / "C sampai Tanda Tangan" dan pilihan Laporan Halaman N dari Atur Halaman Cetak (dibawa di PR berikutnya).
+- `buildSingleRaporHtml(s, cover, halaman)`: tanpa `halaman` keluaran sama persis seperti sebelumnya (dibuktikan render: HTML identik). Lembar lanjutan yang kosong (tanpa BK dan tanpa bagian B) dibuang.
+- CSS cetak: `.rapor-paket + .rapor-paket` selalu mulai di halaman baru. Sebelumnya pergantian siswa hanya terjadi karena nama halaman berganti; saat hanya sampul/identitas yang dicetak (nama halaman sama), sampul siswa berikutnya tertarik ke halaman identitas siswa sebelumnya. Cetak bawaan tidak berubah (teks PDF identik, 20/9/6 halaman).
+- Contoh render: VII A 2 siswa sampul+identitas = 4 halaman, VIII A bagian akhir saja = 3 halaman, IX B 2 siswa nilai saja = 2 halaman (`/tmp/out/a1-png/cetak-massal-*.png`).
+- Uji: `node tests/cetak-massal.mjs index.html` (23 cek).
