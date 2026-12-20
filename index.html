@@ -493,6 +493,37 @@
     </main>
   </div>
 
+  <dialog id="modal-gabung-nilai" aria-labelledby="judul-gabung-nilai"
+    class="no-print w-11/12 max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl p-4 sm:p-6 shadow-xl backdrop:bg-slate-950/50">
+    <h3 id="judul-gabung-nilai" class="font-bold text-lg text-slate-800">Gabungkan Nilai 2 Guru</h3>
+    <p id="konteks-gabung-nilai" class="mt-1 text-sm text-slate-600"></p>
+    <p class="mt-2 text-xs text-slate-600">Kedua file perlu kolom NIS, Kelas, dan Mata Pelajaran, beserta kolom Nilai Akhir (keduanya) atau kolom komponen sesuai pengaturan mapel (Sumatif TP1, TP2, ..., Sumatif Akhir). Template dari tombol Unduh Template Excel bisa dipakai.</p>
+    <form id="form-gabung-nilai" onsubmit="prosesGabungNilai(event)" oninput="hapusPratinjauGabungNilai()" class="mt-4 space-y-3">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="grid gap-1 text-sm font-semibold">Excel Guru 1
+          <input id="file-guru-1" type="file" accept=".xlsx,.xls" required class="w-full rounded border p-2 text-xs">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Excel Guru 2
+          <input id="file-guru-2" type="file" accept=".xlsx,.xls" required class="w-full rounded border p-2 text-xs">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Bobot Guru 1 (%)
+          <input id="bobot-guru-1" type="number" min="0" max="100" step="1" value="50" required
+            oninput="document.getElementById('bobot-guru-2').value = 100 - Number(this.value)" class="w-24 rounded border p-2">
+        </label>
+        <label class="grid gap-1 text-sm font-semibold">Bobot Guru 2 (%)
+          <input id="bobot-guru-2" type="number" value="50" readonly class="w-24 rounded border bg-slate-50 p-2">
+        </label>
+      </div>
+      <button id="proses-gabung-nilai" type="submit" class="rounded bg-blue-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">Proses Penggabungan</button>
+    </form>
+    <div id="hasil-gabung-nilai" class="mt-4" aria-live="polite"></div>
+    <div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-3">
+      <button type="button" onclick="this.closest('dialog').close()" class="rounded border px-3 py-2 text-sm font-semibold">Batal</button>
+      <button id="unduh-gabung-nilai" type="button" onclick="unduhGabungNilai()" disabled class="rounded border px-3 py-2 text-sm font-semibold disabled:opacity-50">Unduh Hasil Excel</button>
+      <button id="terapkan-gabung-nilai" type="button" onclick="terapkanGabungNilai()" disabled class="rounded bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Terapkan Nilai</button>
+    </div>
+  </dialog>
+
   <!-- ==================== MODAL KELOLA CP, ATP & TUJUAN PEMBELAJARAN ==================== -->
   <div id="modal-tp" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-xl max-w-3xl w-full p-6 shadow-xl max-h-[90vh] flex flex-col">
@@ -2581,6 +2612,8 @@
 
     // KKM dan jumlah TP wajib diisi guru sebelum nilai bisa diinput.
     function pengaturanBelumDiisi(cfg) {
+      // Input nilai akhir langsung tidak memakai KKM, komponen, dan TP.
+      if (cfg?.inputLangsung) return false;
       return !(Number(cfg?.kkm) >= 1 && Number(cfg?.jumlahTp) >= 1);
     }
 
@@ -2652,7 +2685,7 @@
     }
 
     function pengaturanValid(sumber, bawaan = pengaturanBawaan) {
-      return Object.fromEntries(Object.keys(pengaturanBawaan).map(k => {
+      const hasil = Object.fromEntries(Object.keys(pengaturanBawaan).map(k => {
         const nilai = sumber?.[k];
         if (typeof bawaan[k] === 'boolean') return [k, typeof nilai === 'boolean' ? nilai : bawaan[k]];
         if (!Number.isFinite(nilai)) return [k, bawaan[k]];
@@ -2660,6 +2693,9 @@
         if (k === 'jumlahFormatif') return [k, Math.max(0, Math.min(6, Math.trunc(nilai)))];
         return [k, Math.max(k === 'kkm' ? 1 : 0, Math.min(100, nilai))];
       }));
+      // Cara input Nilai Akhir Langsung hanya dicatat bila dipakai, agar pengaturan guru lain tetap sama persis.
+      if (sumber?.inputLangsung === true) hasil.inputLangsung = true;
+      return hasil;
     }
 
     function getPenilaianConfig(kelas, mapel) {
@@ -2778,7 +2814,8 @@
     function komponenNilaiJson(nilai) {
       return JSON.stringify({
         formatif: nilai.formatif || [], sumatifLingkup: nilai.sumatifLingkup || [],
-        sumatifAkhir: nilai.sumatifAkhir || 0, kktp: nilai.kktp || 75, pengaturanGuru: nilai.pengaturanGuru
+        sumatifAkhir: nilai.sumatifAkhir || 0, kktp: nilai.kktp || 75, pengaturanGuru: nilai.pengaturanGuru,
+        ...(nilai.nilaiPerbaikan != null ? { nilaiAwal: nilai.nilaiAwal, nilaiPerbaikan: nilai.nilaiPerbaikan } : {})
       });
     }
 
@@ -2787,7 +2824,7 @@
       const cfg = getPenilaianConfig(selectedKelas, selectedMapel);
       cfg.revisi = Math.max(Date.now(), (cfg.revisi || 0) + 1);
       delete cfg.belumDiatur;
-      if (field === 'useBobot' || field === 'pakaiSumatifAkhir') {
+      if (field === 'useBobot' || field === 'pakaiSumatifAkhir' || field === 'inputLangsung') {
         cfg[field] = !!rawValue;
       } else if (field === 'jumlahTp') {
         cfg.jumlahTp = Math.max(1, Math.min(8, parseInt(rawValue, 10) || 1));
@@ -2801,7 +2838,8 @@
         cfg[field] = Math.max(0, Math.min(100, Number(rawValue) || 0));
       }
       savePenilaianConfigLocal();
-      perbaruiPenilaianKelas(selectedKelas, selectedMapel, cfg, field !== 'kkm');
+      // Ganti cara input tidak menghitung ulang nilai yang sudah ada.
+      if (field !== 'inputLangsung') perbaruiPenilaianKelas(selectedKelas, selectedMapel, cfg, field !== 'kkm');
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -2932,18 +2970,20 @@
     function ensureKomponenNilai(dataNilai, cfg = null) {
       const jmlF = cfg ? cfg.jumlahFormatif : 2;
       const jmlTp = cfg ? cfg.jumlahTp : 2;
+      // Nilai perbaikan (remedial) bukan nilai komponen: data lama tanpa komponen diisi dari nilai awal.
+      const nilaiIsi = dataNilai.nilaiAwal ?? dataNilai.nilai;
 
       if (!Array.isArray(dataNilai.formatif)) {
-        dataNilai.formatif = Array(jmlF).fill(dataNilai.nilai || 0);
+        dataNilai.formatif = Array(jmlF).fill(nilaiIsi || 0);
       }
       while (dataNilai.formatif.length < jmlF) dataNilai.formatif.push(0);
 
       if (!Array.isArray(dataNilai.sumatifLingkup)) {
-        dataNilai.sumatifLingkup = Array(jmlTp).fill(dataNilai.nilai || 0);
+        dataNilai.sumatifLingkup = Array(jmlTp).fill(nilaiIsi || 0);
       }
       while (dataNilai.sumatifLingkup.length < jmlTp) dataNilai.sumatifLingkup.push(0);
 
-      if (dataNilai.sumatifAkhir === undefined) dataNilai.sumatifAkhir = dataNilai.nilai || 0;
+      if (dataNilai.sumatifAkhir === undefined) dataNilai.sumatifAkhir = nilaiIsi || 0;
       if (cfg) dataNilai.kktp = cfg.kkm;
       else if (dataNilai.kktp === undefined) dataNilai.kktp = 75;
       return dataNilai;
@@ -2990,8 +3030,9 @@
         }
       }
 
-      if (nilaiAkhir === 0 && Number(dataNilai.nilai) > 0 && fList.every(x => x === 0) && sLingkup.every(x => x === 0) && (!punyaSumatifAkhir || sAkhir === 0)) {
-        nilaiAkhir = Number(dataNilai.nilai) || 0;
+      const nilaiCadangan = Number(dataNilai.nilaiAwal ?? dataNilai.nilai);
+      if (nilaiAkhir === 0 && nilaiCadangan > 0 && fList.every(x => x === 0) && sLingkup.every(x => x === 0) && (!punyaSumatifAkhir || sAkhir === 0)) {
+        nilaiAkhir = nilaiCadangan || 0;
       }
 
       return nilaiAkhir;
@@ -3313,12 +3354,586 @@
         const nilaiLama = siswa.nilaiMapel?.[mapel];
         if (!nilaiAkhirTerisi(nilaiLama)) continue;
         const nilai = salinKomponenNilai(nilaiLama, cfg);
-        if (hitungUlang) nilai.nilai = hitungNilaiAkhirFleksibel(nilai, cfg);
+        if (hitungUlang) aturNilaiAwalBaru(nilai, hitungNilaiAkhirFleksibel(nilai, cfg), batasNilaiMapel(kelas, mapel));
         terapkanKetercapaianOtomatis(mapel, nilai, cfg, tp);
         catatDrafNilai(siswa, mapel, nilai, false);
         berubah = true;
       }
       if (berubah) simpanDrafLokal();
+    }
+
+
+    // ==================== RENTANG NILAI AKHIR & REMEDIAL ====================
+    // Diporting dari e-Rapor SMK ("Rentang Nilai Akhir Rapor"). Beda dengan SMK:
+    // - SMP tidak punya kategori adaptif/produktif: satu rentang untuk semua mapel akademik, BK tidak diperiksa.
+    // - Tidak ada rentang bawaan. Selama admin belum mengatur rentang, input nilai dan cetak rapor sama persis
+    //   seperti sebelum fitur ini ada.
+    // - Rentang disimpan admin ke tab TP sebagai baris khusus (__erapor_batas_nilai_v1__) sehingga berlaku di semua
+    //   laptop (SMK hanya menyimpan di browser admin). Baris dari akun selain admin diabaikan.
+    // Nilai akhir di bawah minimal = "Perlu remedial", di atas maksimal = "Perlu koreksi". Guru mengisi nilai
+    // perbaikan (bilangan bulat dalam rentang) yang menjadi nilai akhir rapor; nilai awal disimpan di komponen_json.
+    const KUNCI_BATAS_NILAI = 'erapor_smp_batas_nilai_v1';
+    const MAPEL_BARIS_BATAS_NILAI = '__erapor_batas_nilai_v1__';
+    function batasNilaiValid(batas) {
+      return !!batas && Number.isInteger(batas.minimum) && Number.isInteger(batas.maksimum) &&
+        batas.minimum >= 1 && batas.minimum <= batas.maksimum && batas.maksimum <= 100;
+    }
+    function bacaBatasNilai() {
+      try {
+        const tersimpan = JSON.parse(localStorage.getItem(KUNCI_BATAS_NILAI) || 'null');
+        return batasNilaiValid(tersimpan) ? { minimum: tersimpan.minimum, maksimum: tersimpan.maksimum } : null;
+      } catch (_) { return null; }
+    }
+    let batasNilai = bacaBatasNilai();
+    function simpanBatasNilaiLokal(batas) {
+      try {
+        if (batas) localStorage.setItem(KUNCI_BATAS_NILAI, JSON.stringify(batas));
+        else localStorage.removeItem(KUNCI_BATAS_NILAI);
+      } catch (_) {}
+    }
+    // Setelah memuat dari Sheets, rentang di Sheets (dari akun admin) yang berlaku.
+    PEMUAT_BARIS_KHUSUS.push(() => {
+      const data = bacaBarisKhusus(MAPEL_BARIS_BATAS_NILAI, '');
+      const sah = data && pengirimAdmin(data.oleh) && data.aktif !== false && batasNilaiValid(data) ? data : null;
+      batasNilai = sah ? { minimum: sah.minimum, maksimum: sah.maksimum } : null;
+      simpanBatasNilaiLokal(batasNilai);
+    });
+
+    // null = tidak ada pemeriksaan rentang untuk mapel ini.
+    function batasNilaiMapel(kelas, mapel) {
+      if (!batasNilai || MAPEL_BK.includes(mapel)) return null;
+      return { kategori: 'umum', ...batasNilai };
+    }
+
+    function masalahBatasNilai(nilai, batas) {
+      if (!batas) return '';
+      const angka = Number(nilai);
+      if (!Number.isFinite(angka) || angka === 0) return '';
+      if (angka < batas.minimum) return 'Perlu remedial';
+      if (angka > batas.maksimum) return 'Perlu koreksi';
+      return '';
+    }
+
+    // Nilai akhir rapor = nilai perbaikan bila nilai awal di luar rentang dan perbaikannya sah; selain itu nilai awal.
+    function terapkanNilaiPerbaikan(data, nilaiAwal, batas) {
+      const masalahAwal = masalahBatasNilai(nilaiAwal, batas);
+      const perbaikan = Number(data.nilaiPerbaikan);
+      const berlaku = !!masalahAwal && data.nilaiPerbaikan != null && Number.isInteger(perbaikan) &&
+        perbaikan >= batas.minimum && perbaikan <= batas.maksimum;
+      if (data.nilaiPerbaikan != null) data.nilaiAwal = nilaiAwal;
+      else delete data.nilaiAwal;
+      data.nilai = berlaku ? perbaikan : nilaiAwal;
+      return { masalahAwal, berlaku };
+    }
+
+    function hapusNilaiPerbaikan(data) {
+      if (data.nilaiAwal != null) data.nilai = data.nilaiAwal;
+      delete data.nilaiAwal;
+      delete data.nilaiPerbaikan;
+    }
+
+    let tampilAturBatasNilai = false;
+    function toggleAturBatasNilai() {
+      if (currentUser?.role !== 'admin') return;
+      tampilAturBatasNilai = !tampilAturBatasNilai;
+      renderInputNilai(document.getElementById('main-content'));
+      lucide.createIcons();
+    }
+
+    function htmlAturBatasNilai() {
+      if (currentUser?.role !== 'admin' || !tampilAturBatasNilai) return '';
+      const b = batasNilai || {};
+      return `
+            <form id="form-batas-nilai" onsubmit="simpanBatasNilai(event)" class="p-3.5 rounded-xl border border-sky-200 bg-sky-50/70 space-y-2">
+              <p class="text-xs font-bold text-sky-950">Rentang Nilai Akhir Rapor (admin) — semua mapel kecuali BK</p>
+              <div class="flex flex-wrap items-end gap-3">
+                <label class="text-xs">Minimal
+                  <input aria-label="Nilai akhir minimal" name="minimum" type="number" min="1" max="100" step="1" required value="${b.minimum ?? ''}" class="mt-1 block w-20 rounded border px-2 py-1 text-sm">
+                </label>
+                <label class="text-xs">Maksimal
+                  <input aria-label="Nilai akhir maksimal" name="maksimum" type="number" min="1" max="100" step="1" required value="${b.maksimum ?? ''}" class="mt-1 block w-20 rounded border px-2 py-1 text-sm">
+                </label>
+                <button type="submit" class="rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white">Simpan Rentang</button>
+                ${batasNilai ? '<button type="button" onclick="matikanBatasNilai()" class="rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700">Matikan Rentang</button>' : ''}
+              </div>
+              <p class="text-[11px] text-sky-900">${batasNilai ? `Aktif: ${batasNilai.minimum}–${batasNilai.maksimum}.` : 'Belum diatur: nilai akhir tidak diperiksa.'} Nilai di bawah minimal tercetak "Perlu remedial" dan di atas maksimal "Perlu koreksi" sampai guru mapel mengisi nilai perbaikan. Rentang tersimpan ke Google Sheets dan berlaku untuk semua guru.</p>
+              <p id="pesan-batas-nilai" role="status" class="text-xs"></p>
+            </form>`;
+    }
+
+    async function terapkanBatasNilaiBaru(data, batasBaru) {
+      const pesan = document.getElementById('pesan-batas-nilai');
+      try {
+        if (GAS_WEB_APP_URL) await simpanBarisKhusus(MAPEL_BARIS_BATAS_NILAI, '', data);
+      } catch (err) {
+        if (pesan) pesan.textContent = 'Rentang BELUM tersimpan ke Google Sheets: ' + err.message;
+        return false;
+      }
+      batasNilai = batasBaru;
+      simpanBatasNilaiLokal(batasNilai);
+      if (currentTab === 'input-nilai') {
+        renderInputNilai(document.getElementById('main-content'));
+        lucide.createIcons();
+      }
+      tampilkanNotif(batasBaru ? `Rentang nilai akhir ${batasBaru.minimum}–${batasBaru.maksimum} tersimpan${GAS_WEB_APP_URL ? ' ke Google Sheets' : ' di browser ini'}.` : 'Rentang nilai akhir dimatikan.');
+      return true;
+    }
+
+    async function simpanBatasNilai(event) {
+      event.preventDefault();
+      if (currentUser?.role !== 'admin' || currentTab !== 'input-nilai') return;
+      const form = new FormData(event.currentTarget);
+      const batas = { minimum: Number(form.get('minimum')), maksimum: Number(form.get('maksimum')) };
+      const pesan = document.getElementById('pesan-batas-nilai');
+      if (!batasNilaiValid(batas)) {
+        pesan.textContent = 'Masukkan bilangan bulat 1–100. Nilai minimal tidak boleh melebihi nilai maksimal.';
+        return;
+      }
+      pesan.textContent = 'Menyimpan...';
+      await terapkanBatasNilaiBaru({ ...batas, oleh: akunPenilaian(), waktu: Date.now() }, batas);
+    }
+
+    async function matikanBatasNilai() {
+      if (currentUser?.role !== 'admin' || currentTab !== 'input-nilai' || !batasNilai) return;
+      if (!confirm('Matikan rentang nilai akhir? Nilai tidak lagi diperiksa dan rapor mencetak nilai akhir apa adanya.')) return;
+      await terapkanBatasNilaiBaru({ aktif: false, oleh: akunPenilaian(), waktu: Date.now() }, null);
+    }
+
+    function updateNilaiPerbaikan(nis, val) {
+      if (!currentUser || currentTab !== 'input-nilai') return;
+      if (tolakJikaHanyaLihat() || tolakJikaPengaturanKosong()) return;
+      const s = getFilteredSiswa().find(x => String(x.nis) === String(nis));
+      if (!s) return;
+      const mapelAktif = selectedMapel || SEMUA_MAPEL[0];
+      const batas = batasNilaiMapel(s.kelas, mapelAktif);
+      const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
+      const d = salinKomponenNilai(s.nilaiMapel?.[mapelAktif], cfg);
+      const awal = Number(d.nilaiAwal ?? d.nilai) || 0;
+      const nilai = String(val).trim() === '' ? null : Number(val);
+      if (!batas || (nilai !== null && (!masalahBatasNilai(awal, batas) || !Number.isInteger(nilai) ||
+          nilai < batas.minimum || nilai > batas.maksimum))) {
+        if (batas) alert(`Nilai perbaikan harus berupa bilangan bulat dalam rentang ${batas.minimum}–${batas.maksimum}.`);
+      } else {
+        if (nilai === null) delete d.nilaiPerbaikan;
+        else d.nilaiPerbaikan = nilai;
+        terapkanNilaiPerbaikan(d, awal, batas);
+        terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
+        catatDrafNilai(s, mapelAktif, d);
+      }
+      renderInputNilai(document.getElementById('main-content'));
+      lucide.createIcons();
+    }
+
+    // Nilai awal baru dari komponen. Bila nilai awal berubah, nilai perbaikan lama tidak berlaku lagi.
+    function aturNilaiAwalBaru(data, nilaiAwal, batas) {
+      const awalLama = Number(data.nilaiAwal ?? data.nilai) || 0;
+      if (Number(nilaiAwal) !== awalLama) {
+        delete data.nilaiPerbaikan;
+        delete data.nilaiAwal;
+      }
+      return terapkanNilaiPerbaikan(data, nilaiAwal, batas);
+    }
+
+
+    // ==================== INPUT NILAI AKHIR RAPOR LANGSUNG ====================
+    // Diporting dari e-Rapor SMK ("Cara Input Nilai: Nilai Akhir Langsung"). Guru yang sudah menghitung nilai
+    // akhir di luar aplikasi mengetik nilai rapor langsung, tanpa komponen dan TP. Pilihan ini bagian dari
+    // pengaturan penilaian guru (inputLangsung) sehingga ikut tersimpan bersama nilai dan terbaca di perangkat lain.
+    // Beda dengan SMK: nilai langsung disimpan sebagai draf nilai biasa (drafNilai), bukan kolom draf terpisah.
+    // Deskripsi capaian tidak disusun ulang: rapor memakai deskripsi yang sudah tersimpan untuk siswa itu.
+    function bacaAngkaNilaiLangsung(raw) {
+      const teks = String(raw ?? '').trim();
+      if (!teks) return null;
+      if (!/^\d+(?:[.,]\d+)?$/.test(teks)) return NaN;
+      const nilai = Number(teks.replace(',', '.'));
+      return nilai > 100 ? NaN : nilai || null;
+    }
+
+    function pesanNilaiLangsung(nilai, batas) {
+      if (Number.isNaN(nilai)) return 'Masukkan angka dari 0 hingga 100.';
+      const masalah = masalahBatasNilai(nilai, batas);
+      return masalah ? `${masalah} · Rentang ${batas.minimum}–${batas.maksimum}` : '';
+    }
+
+    function hapusDrafNilaiSiswa(siswa, mapel) {
+      const scope = getScopeKey(siswa.kelas, mapel);
+      if (!drafNilai[scope]?.[siswa.nis]) return false;
+      delete drafNilai[scope][siswa.nis];
+      if (!Object.keys(drafNilai[scope]).length) delete drafNilai[scope];
+      kembalikanNilaiTanpaDraf(siswa, mapel);
+      nilaiBelumDisimpan = Object.keys(drafNilai).length > 0;
+      simpanDrafLokal();
+      return true;
+    }
+
+    // nilai null (atau sama dengan nilai tersimpan) = kembali ke nilai yang tersimpan di Sheets.
+    // komponen (dari Gabungkan Nilai 2 Guru) ikut menggantikan nilai komponen bila ada.
+    function simpanDrafNilaiLangsung(siswa, mapel, nilai, komponen = null) {
+      const resmi = nilaiTanpaDraf(siswa)?.[mapel];
+      if (nilai === null || (!komponen && nilai === nilaiAkhirTerisi(resmi))) return hapusDrafNilaiSiswa(siswa, mapel);
+      const sekarang = siswa.nilaiMapel?.[mapel];
+      if (!komponen && sekarang && Number(sekarang.nilai) === nilai && sekarang.nilaiPerbaikan == null) return false;
+      const data = { ...(resmi || { tercapai: [], perluBimbingan: [], deskripsi: '' }), ...(komponen || {}), nilai };
+      delete data.nilaiAwal;
+      delete data.nilaiPerbaikan;
+      catatDrafNilai(siswa, mapel, data);
+      return true;
+    }
+
+    function updateNilaiLangsung(input) {
+      if (!currentUser || currentTab !== 'input-nilai' || tolakJikaHanyaLihat()) return;
+      const mapel = selectedMapel || SEMUA_MAPEL[0];
+      const s = getFilteredSiswa().find(x => String(x.nis) === input.dataset.nis);
+      if (!s || !getPenilaianConfig(selectedKelas, mapel).inputLangsung) return;
+      const nilai = bacaAngkaNilaiLangsung(input.value);
+      if (!Number.isNaN(nilai)) simpanDrafNilaiLangsung(s, mapel, nilai);
+      const pesan = pesanNilaiLangsung(nilai, batasNilaiMapel(s.kelas, mapel));
+      input.setAttribute('aria-invalid', String(!!pesan));
+      const status = input.parentElement.querySelector('[data-status-nilai-langsung]');
+      if (status) status.textContent = pesan;
+    }
+
+    function barisNilaiLangsung(s, idx, mapelAktif) {
+      const sumber = s.nilaiMapel?.[mapelAktif] || {};
+      const nilai = nilaiAkhirTerisi(sumber);
+      const pesan = pesanNilaiLangsung(nilai, batasNilaiMapel(s.kelas, mapelAktif));
+      const deskripsi = deskripsiRapor(s, mapelAktif, sumber);
+      return `
+          <tr class="border-b hover:bg-slate-50/80 align-top">
+            <td class="p-3 text-center font-medium">${idx + 1}</td>
+            <td class="p-3">
+              <p class="font-bold text-slate-800">${escHtml(s.nama)}</p>
+              <p class="text-xs text-slate-500">NIS: ${escHtml(nisTampil(s.nis))} | ${escHtml(s.kelas)}</p>
+            </td>
+            <td class="p-3">
+              <input type="text" inputmode="decimal" autocomplete="off" value="${nilai ?? ''}"
+                aria-label="Nilai akhir rapor ${escHtml(s.nama)}" data-nis="${escHtml(s.nis)}" aria-invalid="${!!pesan}"
+                oninput="updateNilaiLangsung(this)" class="w-28 rounded border px-2 py-1.5 text-center font-semibold">
+              <p data-status-nilai-langsung class="mt-1 text-xs text-amber-800" aria-live="polite">${pesan}</p>
+            </td>
+            <td class="p-3 min-w-[240px]">
+              <div class="p-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-700 leading-relaxed">${deskripsi ? escHtml(deskripsi) : '-'}</div>
+            </td>
+          </tr>`;
+    }
+
+    // Impor Excel untuk cara input Nilai Akhir Langsung: kolom NIS + Nilai Akhir. Hasilnya draf; simpan lewat tombol Simpan.
+    function imporNilaiLangsungExcel(data, headerMap, mapelAktif) {
+      const normH = v => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const kolNa = headerMap["nilaiakhir"] || headerMap["nilaiakhirrapor"] || headerMap["nilairapor"] || headerMap["na"];
+      if (!kolNa) throw new Error('Kolom "Nilai Akhir" tidak ditemukan. Gunakan template dari tombol Unduh Template Excel.');
+      const normNis = v => String(v ?? "").trim().replace(/^'+/, "").replace(/\.0+$/, "");
+      const siswaKelas = new Map(getFilteredSiswa().map(s => [normNis(s.nis), s]));
+      const semuaNis = new Set(db.siswa.map(s => normNis(s.nis)));
+      const kolMapel = headerMap["matapelajaran"] || headerMap["mapel"];
+      let updated = 0, sama = 0, mapelBeda = 0;
+      const tdkDitemukan = [], kelasLain = [], contohInvalid = [];
+      data.forEach(row => {
+        const nis = normNis(row[headerMap["nis"]]);
+        if (!nis) return;
+        const s = siswaKelas.get(nis);
+        if (!s) { (semuaNis.has(nis) ? kelasLain : tdkDitemukan).push(nis); return; }
+        if (kolMapel && String(row[kolMapel] || "").trim() && normH(row[kolMapel]) !== normH(mapelAktif)) { mapelBeda++; return; }
+        const nilai = bacaAngkaNilaiLangsung(row[kolNa]);
+        if (nilai === null) return;
+        if (Number.isNaN(nilai)) { if (contohInvalid.length < 5) contohInvalid.push(`${s.nama}: "${row[kolNa]}"`); return; }
+        if (simpanDrafNilaiLangsung(s, mapelAktif, nilai)) updated++; else sama++;
+      });
+      navigate('input-nilai');
+      lucide.createIcons();
+      const baris = [`Impor nilai akhir selesai (${mapelAktif} – ${selectedKelas}).`, `Siswa diperbarui: ${updated}`];
+      if (sama) baris.push(`Nilai sama dengan yang sudah ada: ${sama}`);
+      if (tdkDitemukan.length) baris.push(`NIS tidak ada di data siswa: ${tdkDitemukan.length} (${tdkDitemukan.slice(0, 5).join(", ")}${tdkDitemukan.length > 5 ? ", ..." : ""})`);
+      if (kelasLain.length) baris.push(`NIS milik kelas lain, dilewati: ${kelasLain.length}. Pilih kelas tersebut lalu impor ulang.`);
+      if (mapelBeda) baris.push(`Baris dengan mata pelajaran berbeda dari "${mapelAktif}", dilewati: ${mapelBeda}`);
+      if (contohInvalid.length) baris.push(`Nilai tidak valid (bukan angka 0–100), dilewati:\n  ${contohInvalid.join("\n  ")}`);
+      alert(baris.join("\n"));
+      if (updated > 0 && confirm("Nilai hasil impor baru ada di layar dan belum tersimpan.\nSimpan sekarang ke Google Sheets?")) simpanNilaiKeServer();
+    }
+
+    // ==================== GABUNGKAN NILAI 2 GURU ====================
+    // Diporting dari e-Rapor SMK. Satu mapel di satu kelas diajar dua guru: masing-masing mengisi Excel
+    // (template aplikasi), lalu nilainya digabung per NIS dengan bobot Guru 1 : Guru 2. Kedua file berisi
+    // Nilai Akhir -> hasil diterapkan sebagai Nilai Akhir Langsung. Selain itu -> komponen (Sumatif TP, Sumatif
+    // Akhir, Formatif bila berbobot) digabung lalu nilai akhir dihitung dengan pengaturan penilaian mapel ini.
+    // Beda dengan SMK: hasil komponen diterapkan di cara input Komponen & TP (TP & deskripsi otomatis ikut
+    // terhitung), tidak memaksa pindah ke Nilai Akhir Langsung. Terapkan hanya mengisi draf; simpan lewat tombol Simpan.
+    let konteksGabungNilai = null;
+    let pratinjauGabungNilai = null;
+    let versiGabungNilai = 0;
+
+    function dialogGabungNilai() { return document.getElementById('modal-gabung-nilai'); }
+
+    function bolehGabungNilai(kelas, mapel) {
+      return !!currentUser && bolehMenu('input-nilai') && getDaftarKelas().includes(kelas) &&
+        getMapelForContext(kelas).includes(mapel) && !hanyaLihatPenilaian(kelas, mapel);
+    }
+
+    function konteksGabungMasihAktif(konteks) {
+      return !!dialogGabungNilai()?.open && konteks?.user === currentUser && currentTab === 'input-nilai' &&
+        konteks.kelas === selectedKelas && konteks.mapel === selectedMapel && bolehGabungNilai(konteks.kelas, konteks.mapel);
+    }
+
+    function hapusPratinjauGabungNilai() {
+      versiGabungNilai++;
+      pratinjauGabungNilai = null;
+      const hasil = document.getElementById('hasil-gabung-nilai');
+      if (!hasil) return;
+      hasil.replaceChildren();
+      document.getElementById('terapkan-gabung-nilai').disabled = true;
+      document.getElementById('unduh-gabung-nilai').disabled = true;
+      document.getElementById('proses-gabung-nilai').disabled = false;
+    }
+
+    function bukaGabungNilai() {
+      const dialog = dialogGabungNilai();
+      if (!dialog || currentTab !== 'input-nilai' || dialog.open) return;
+      const mapel = selectedMapel || SEMUA_MAPEL[0];
+      if (tolakJikaHanyaLihat() || !bolehGabungNilai(selectedKelas, mapel)) return;
+      if (!dialog.dataset.siap) {
+        dialog.dataset.siap = '1';
+        dialog.addEventListener('close', () => {
+          konteksGabungNilai = null;
+          hapusPratinjauGabungNilai();
+          document.getElementById('form-gabung-nilai').reset();
+        });
+      }
+      konteksGabungNilai = { user: currentUser, kelas: selectedKelas, mapel };
+      document.getElementById('konteks-gabung-nilai').textContent = `${selectedKelas} · ${mapel}`;
+      dialog.showModal();
+    }
+
+    const normJudulGabung = v => String(v ?? '').toLowerCase().replace(/[_\s]+/g, ' ').trim();
+    // "8A", "8 A", "VIII-A" -> "VIIIA"
+    function normKelasGabung(v) {
+      return normalKelas(String(v ?? '').replace(/[.\-_]/g, ' ')).replace(/^(7|8|9)(?=\D|$)/, n => ({ 7: 'VII', 8: 'VIII', 9: 'IX' })[n]);
+    }
+    function namaMapelGabung(mapel) {
+      const nama = new Set([mapel, ...Object.keys(ALIAS_MAPEL).filter(k => ALIAS_MAPEL[k] === mapel)].map(normJudulGabung));
+      if (mapel === 'Pendidikan Agama dan Budi Pekerti') nama.add('pendidikan agama');
+      return nama;
+    }
+    function cocokMapelGabung(teks, mapel) {
+      const t = normJudulGabung(teks);
+      if (namaMapelGabung(mapel).has(t)) return true;
+      // "Pendidikan Agama Kristen dan Budi Pekerti" (label cetak) tetap dikenali.
+      return mapel === 'Pendidikan Agama dan Budi Pekerti' && /^pendidikan agama .+ dan budi pekerti$/.test(t);
+    }
+
+    // rombel: Map NIS -> siswa. NIS di file dicocokkan persis, atau dengan NIS tampil (tanpa "#2") bila unik.
+    function bacaFileGabungNilai(buffer, konteks, label, rombel) {
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const nama = workbook.SheetNames.find(n => normJudulGabung(n) === 'template nilai') || workbook.SheetNames[0];
+      const [header = [], ...rows] = XLSX.utils.sheet_to_json(workbook.Sheets[nama], { header: 1, defval: '', raw: false });
+      const kolom = header.map(normJudulGabung);
+      const nisCol = kolom.indexOf('nis');
+      const kelasCol = kolom.indexOf('kelas');
+      const mapelCol = kolom.findIndex(x => ['mata pelajaran', 'mapel'].includes(x));
+      if ([nisCol, kelasCol, mapelCol].some(i => i < 0)) throw new Error(`${label} perlu kolom NIS, Kelas, dan Mata Pelajaran.`);
+      if (!rows.length) throw new Error(`${label} tidak berisi data siswa.`);
+      const kolomNilai = new Map();
+      for (const [i, judulAsli] of kolom.entries()) {
+        const tp = judulAsli.match(/^sumatif (?:tp|lm)\s*(\d+)$/);
+        const formatif = judulAsli.match(/^formatif\s*(\d+)$/);
+        let judul = '';
+        if (['nilai akhir', 'nilai akhir rapor', 'nilai rapor', 'na'].includes(judulAsli)) judul = 'Nilai Akhir';
+        else if (['sumatif akhir', 'akhir sumatif', 'sas', 'sumatif akhir semester'].includes(judulAsli)) judul = 'Sumatif Akhir';
+        else if (tp) judul = `Sumatif TP${Number(tp[1])}`;
+        else if (formatif) judul = `Formatif ${Number(formatif[1])}`;
+        if (!judul) continue;
+        if (kolomNilai.has(judul)) throw new Error(`${label}: kolom ${judul} muncul lebih dari sekali.`);
+        kolomNilai.set(judul, i);
+      }
+      if (!kolomNilai.size) throw new Error(`${label} perlu kolom Nilai Akhir atau komponen penilaian.`);
+      const tampil = new Map();
+      for (const nis of rombel.keys()) {
+        const t = nisTampil(nis);
+        tampil.set(t, tampil.has(t) ? null : nis);
+      }
+      const catatan = [];
+      const nilai = new Map();
+      const dijumpai = new Set();
+      const duplikat = new Set();
+      for (const [i, row] of rows.entries()) {
+        const nisFile = String(row[nisCol] ?? '').trim().replace(/^'+/, '').replace(/\.0+$/, '');
+        const lokasi = `${label}, baris ${i + 2}`;
+        if (!nisFile) {
+          if (row.some(cell => String(cell).trim())) catatan.push(`${lokasi}: NIS kosong.`);
+          continue;
+        }
+        if (normKelasGabung(row[kelasCol]) !== normKelasGabung(konteks.kelas) || !cocokMapelGabung(row[mapelCol], konteks.mapel)) {
+          throw new Error(`${lokasi}: kelas atau mata pelajaran berbeda dari pilihan (${konteks.kelas} · ${konteks.mapel}).`);
+        }
+        const nis = rombel.has(nisFile) ? nisFile : tampil.get(nisFile);
+        if (!nis) {
+          catatan.push(`${lokasi}: NIS ${nisFile} ${tampil.get(nisFile) === null ? 'ganda di kelas ini, isi manual' : 'tidak ada di kelas ini'}.`);
+          continue;
+        }
+        if (dijumpai.has(nis)) {
+          nilai.delete(nis);
+          if (!duplikat.has(nis)) catatan.push(`${lokasi}: NIS ${nisFile} duplikat, seluruh entri NIS ini dilewati.`);
+          duplikat.add(nis);
+          continue;
+        }
+        dijumpai.add(nis);
+        const skor = new Map();
+        for (const [judul, posisi] of kolomNilai) {
+          const teks = String(row[posisi] ?? '').trim();
+          const angka = bacaAngkaNilaiLangsung(teks);
+          if (!teks || Number.isNaN(angka)) catatan.push(`${lokasi}: ${judul} NIS ${nisFile} ${teks ? 'harus berupa angka 0–100' : 'kosong'}.`);
+          else skor.set(judul, angka ?? 0);
+        }
+        nilai.set(nis, skor);
+      }
+      return { nilai, dijumpai, catatan, kolomNilai };
+    }
+
+    function hitungGabungNilai(a, b, rombel, konteks, bobot) {
+      const catatan = [...a.catatan, ...b.catatan];
+      const finalLangsung = [a, b].every(guru => guru.kolomNilai.has('Nilai Akhir'));
+      const cfg = getPenilaianConfig(konteks.kelas, konteks.mapel);
+      if (!finalLangsung && cfg.inputLangsung) {
+        throw new Error('Cara input mapel ini Nilai Akhir Langsung: kedua file perlu kolom Nilai Akhir. Untuk menggabungkan komponen, ganti Cara Input Nilai ke Komponen & TP.');
+      }
+      if (!finalLangsung && pengaturanBelumDiisi(cfg)) {
+        throw new Error('Pengaturan penilaian mapel ini belum diisi. Isi KKM dan Jumlah TP dulu, atau pakai kolom Nilai Akhir pada kedua file.');
+      }
+      const judul = finalLangsung ? ['Nilai Akhir'] : getNilaiExcelColumns(cfg).slice(4)
+        .filter(kolom => !kolom.startsWith('Formatif') || (cfg.useBobot && cfg.bobotFormatif > 0));
+      const sumber = judul.map(kolom => [a.kolomNilai.has(kolom), b.kolomNilai.has(kolom)]);
+      const belumAda = judul.filter((_, i) => !sumber[i].some(Boolean));
+      if (belumAda.length) throw new Error(`Kolom penilaian yang diperlukan belum tersedia: ${belumAda.join(', ')}.`);
+      if (!sumber.some(punya => punya.every(Boolean))) throw new Error('Kedua file perlu setidaknya satu kolom nilai yang sama.');
+      sumber.forEach(([dari1, dari2], i) => {
+        if (dari1 !== dari2) catatan.push(`${judul[i]} diambil dari Guru ${dari1 ? 1 : 2} karena kolom ini hanya tersedia pada file tersebut.`);
+      });
+      const baris = [];
+      for (const [nis, siswa] of rombel) {
+        if (!a.dijumpai.has(nis) || !b.dijumpai.has(nis)) {
+          const file = [a, b].map((guru, i) => guru.dijumpai.has(nis) ? '' : `Guru ${i + 1}`).filter(Boolean).join(' dan ');
+          catatan.push(`${siswa.nama} (${nisTampil(nis)}) tidak ada di file ${file}.`);
+        }
+        const skor1 = a.nilai.get(nis);
+        const skor2 = b.nilai.get(nis);
+        if (!skor1 || !skor2 || judul.some((kolom, i) =>
+          (sumber[i][0] && !skor1.has(kolom)) || (sumber[i][1] && !skor2.has(kolom)))) continue;
+        const rincian = judul.map(kolom => {
+          const nilai1 = skor1.get(kolom);
+          const nilai2 = skor2.get(kolom);
+          if (nilai1 == null || nilai2 == null) return { kolom, nilai1, nilai2, nilai: nilai1 ?? nilai2 };
+          const rata = (nilai1 * bobot + nilai2 * (100 - bobot)) / 100;
+          return { kolom, nilai1, nilai2, nilai: Math.round(rata + Number.EPSILON * rata) };
+        });
+        let komponen = null;
+        let nilai = rincian[0].nilai;
+        if (!finalLangsung) {
+          komponen = { sumatifLingkup: rincian.filter(x => x.kolom.startsWith('Sumatif TP')).map(x => x.nilai) };
+          const formatif = rincian.filter(x => x.kolom.startsWith('Formatif')).map(x => x.nilai);
+          if (formatif.length) komponen.formatif = formatif;
+          if (cfg.pakaiSumatifAkhir) komponen.sumatifAkhir = rincian.find(x => x.kolom === 'Sumatif Akhir').nilai;
+          nilai = hitungNilaiAkhirFleksibel({ ...salinKomponenNilai(siswa.nilaiMapel?.[konteks.mapel], cfg), ...komponen, nilai: 0, nilaiAwal: undefined }, cfg);
+        }
+        const batas = batasNilaiMapel(konteks.kelas, konteks.mapel);
+        baris.push({ nis, nama: siswa.nama, rincian, komponen, nilai, status: pesanNilaiLangsung(nilai, batas) });
+      }
+      return { baris, catatan, judul, finalLangsung, kkm: Number(cfg.kkm) };
+    }
+
+    async function prosesGabungNilai(event) {
+      event.preventDefault();
+      const konteks = konteksGabungNilai;
+      if (!konteksGabungMasihAktif(konteks)) return;
+      hapusPratinjauGabungNilai();
+      const versi = versiGabungNilai;
+      const hasil = document.getElementById('hasil-gabung-nilai');
+      const button = document.getElementById('proses-gabung-nilai');
+      button.disabled = true;
+      hasil.textContent = 'Membaca kedua file…';
+      try {
+        if (typeof XLSX === 'undefined') throw new Error('Pustaka Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi.');
+        const files = ['file-guru-1', 'file-guru-2'].map(id => document.getElementById(id).files[0]);
+        if (files.some(file => !file)) throw new Error('Pilih kedua file Excel.');
+        const bobotField = document.getElementById('bobot-guru-1');
+        const bobot = Number(bobotField.value);
+        if (String(bobotField.value).trim() === '' || !Number.isInteger(bobot) || bobot < 0 || bobot > 100) throw new Error('Isi bobot Guru 1 dengan bilangan bulat 0–100.');
+        const bytes = await Promise.all(files.map(file => file.arrayBuffer()));
+        if (versi !== versiGabungNilai || !konteksGabungMasihAktif(konteks)) return;
+        const rombel = new Map(getFilteredSiswa().map(s => [String(s.nis), s]));
+        const [a, b] = bytes.map((buffer, i) => bacaFileGabungNilai(buffer, konteks, `Guru ${i + 1}`, rombel));
+        const { baris, catatan, judul, finalLangsung, kkm } = hitungGabungNilai(a, b, rombel, konteks, bobot);
+        pratinjauGabungNilai = { baris, bobot, konteks, judul, finalLangsung };
+        const tampilRincian = (x, field) => finalLangsung ? (x.rincian[0][field] ?? '—')
+          : x.rincian.map(r => `<span class="block whitespace-nowrap">${r.kolom}: ${r[field] ?? '—'}</span>`).join('');
+        hasil.innerHTML = `
+          <p class="font-semibold text-sm">${baris.length} dari ${rombel.size} siswa siap diterapkan${finalLangsung ? ' sebagai Nilai Akhir Langsung' : ' ke nilai komponen'}.</p>
+          ${baris.length && !finalLangsung ? `<p class="text-xs text-slate-600">${baris.filter(x => x.nilai >= kkm).length} memenuhi KKM ${kkm}.</p>` : ''}
+          ${catatan.length ? `<details open class="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs">
+            <summary class="cursor-pointer font-semibold">${catatan.length} catatan</summary>
+            <ul class="mt-1 max-h-28 list-disc overflow-auto pl-4">${catatan.map(c => `<li>${escHtml(c)}</li>`).join('')}</ul>
+          </details>` : ''}
+          ${baris.length ? `<div class="mt-3 overflow-x-auto"><table class="w-full min-w-[30rem] text-sm">
+            <thead class="bg-slate-100 text-left"><tr><th class="p-2">NIS / Siswa</th><th class="p-2">Guru 1 (${bobot}%)</th><th class="p-2">Guru 2 (${100 - bobot}%)</th>${finalLangsung ? '' : '<th class="p-2">Komponen Gabungan</th>'}<th class="p-2">Nilai Akhir</th><th class="p-2">Status</th></tr></thead>
+            <tbody>${baris.map(x => `<tr class="border-b" data-gabung-nis="${escHtml(x.nis)}"><td class="p-2">${escHtml(nisTampil(x.nis))} · ${escHtml(x.nama)}</td><td class="p-2">${tampilRincian(x, 'nilai1')}</td><td class="p-2">${tampilRincian(x, 'nilai2')}</td>${finalLangsung ? '' : `<td class="p-2">${tampilRincian(x, 'nilai')}</td>`}<td class="p-2 font-bold">${x.nilai}</td><td class="p-2 text-xs">${x.status || (batasNilaiMapel(konteks.kelas, konteks.mapel) ? 'Dalam rentang' : '-')}</td></tr>`).join('')}</tbody>
+          </table></div>` : ''}`;
+        document.getElementById('terapkan-gabung-nilai').disabled = !baris.length;
+        document.getElementById('unduh-gabung-nilai').disabled = !baris.length;
+      } catch (err) {
+        if (versi === versiGabungNilai) hasil.textContent = 'Gagal memproses Excel. ' + err.message;
+      } finally {
+        if (versi === versiGabungNilai) button.disabled = false;
+      }
+    }
+
+    function terapkanGabungNilai() {
+      const hasil = pratinjauGabungNilai;
+      if (!hasil?.baris.length || !konteksGabungMasihAktif(hasil.konteks)) return;
+      const { kelas, mapel } = hasil.konteks;
+      const rombel = new Map(getFilteredSiswa().map(s => [String(s.nis), s]));
+      if (hasil.baris.some(x => !rombel.has(x.nis))) {
+        alert('Daftar siswa berubah. Proses ulang kedua file sebelum menerapkan nilai.');
+        hapusPratinjauGabungNilai();
+        return;
+      }
+      const cfg = getPenilaianConfig(kelas, mapel);
+      if (hasil.finalLangsung) {
+        hasil.baris.forEach(x => simpanDrafNilaiLangsung(rombel.get(x.nis), mapel, x.nilai || null));
+      } else {
+        if (cfg.inputLangsung || pengaturanBelumDiisi(cfg)) { alert('Pengaturan penilaian berubah. Proses ulang kedua file.'); hapusPratinjauGabungNilai(); return; }
+        const tp = getTpListForScope(kelas, mapel);
+        const batas = batasNilaiMapel(kelas, mapel);
+        hasil.baris.forEach(x => {
+          const s = rombel.get(x.nis);
+          ensureSiswaDefaults(s);
+          const d = salinKomponenNilai(s.nilaiMapel[mapel], cfg);
+          if (x.komponen.formatif) x.komponen.formatif.forEach((n, i) => { d.formatif[i] = n; });
+          x.komponen.sumatifLingkup.forEach((n, i) => { d.sumatifLingkup[i] = n; });
+          if (x.komponen.sumatifAkhir !== undefined) d.sumatifAkhir = x.komponen.sumatifAkhir;
+          aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batas);
+          terapkanKetercapaianOtomatis(mapel, d, cfg, tp);
+          catatDrafNilai(s, mapel, d, false);
+        });
+        simpanDrafLokal();
+      }
+      dialogGabungNilai().close();
+      if (hasil.finalLangsung && !cfg.inputLangsung) updatePenilaianConfigField('inputLangsung', true);
+      else { renderInputNilai(document.getElementById('main-content')); lucide.createIcons(); }
+      alert(`${hasil.baris.length} nilai gabungan diterapkan di ${kelas} (${mapel})${hasil.finalLangsung && !cfg.inputLangsung ? '; cara input diganti ke Nilai Akhir Langsung' : ''}.\nNilai belum tersimpan. Periksa tabel, lalu tekan Simpan Nilai & Pengaturan.`);
+    }
+
+    function unduhGabungNilai() {
+      const hasil = pratinjauGabungNilai;
+      if (!hasil?.baris.length || !konteksGabungMasihAktif(hasil.konteks)) return;
+      const { kelas, mapel } = hasil.konteks;
+      const judul = ["NIS", "Nama Siswa", "Kelas", "Mata Pelajaran", "Nilai Akhir",
+        ...(hasil.finalLangsung ? [] : hasil.judul), ...hasil.judul.flatMap(kolom =>
+          [`${kolom} Guru 1 (${hasil.bobot}%)`, `${kolom} Guru 2 (${100 - hasil.bobot}%)`]), "Status"];
+      const isi = hasil.baris.map(x => [nisTampil(x.nis), x.nama, kelas, mapel, x.nilai,
+        ...(hasil.finalLangsung ? [] : x.rincian.map(r => r.nilai)), ...x.rincian.flatMap(r => [r.nilai1 ?? '', r.nilai2 ?? '']), x.status || '']);
+      const workbook = XLSX.utils.book_new();
+      const sheet = XLSX.utils.aoa_to_sheet([judul, ...isi]);
+      sheet['!cols'] = judul.map((k, i) => ({ wch: i === 3 ? 36 : Math.max(12, k.length + 2) }));
+      XLSX.utils.book_append_sheet(workbook, sheet, 'Nilai Gabungan');
+      XLSX.writeFile(workbook, `Nilai_Gabungan_${kelas}_${mapel}.xlsx`.replace(/[^\w.-]+/g, '_'));
     }
 
     let showKonfigPenilaian = true;
@@ -3347,7 +3962,9 @@
       // Pengajar aktif mengikuti mapel yang dipilih: guru mapel yang menyimpan nilai kelas+mapel ini.
       const pengajarAktif = namaPengatur;
       const belumDiatur = !guruLain && pengaturanBelumDiisi(cfg);
-      const tampilKonfig = showKonfigPenilaian || belumDiatur;
+      const langsung = !!cfg.inputLangsung;
+      const tampilKonfig = (showKonfigPenilaian || belumDiatur) && !langsung;
+      const batas = batasNilaiMapel(selectedKelas, mapelAktif);
 
       const kelasOptions = daftarKelas.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('');
       const mapelOptions = mapelTersedia.map(m => `<option value="${m}" ${m === mapelAktif ? 'selected' : ''}>${m}</option>`).join('');
@@ -3365,11 +3982,14 @@
         </div>
       `).join('');
 
-      let rows = belumDiatur ? '' : siswaList.map((s, idx) => {
+      let rows = belumDiatur ? '' : langsung ? siswaList.map((s, idx) => barisNilaiLangsung(s, idx, mapelAktif)).join('') : siswaList.map((s, idx) => {
         const sumber = s.nilaiMapel?.[mapelAktif] || {};
         // Normalisasi salinan agar membuka layar dengan bobot lokal tidak menulis ulang nilai dan deskripsi rapor.
         const dataNilai = salinKomponenNilai(sumber, cfg);
         const nilaiAkhir = nilaiAkhirTerisi(sumber);
+        const nilaiAwalBaris = Number(sumber.nilaiAwal ?? sumber.nilai) || 0;
+        const masalahAwal = masalahBatasNilai(nilaiAwalBaris, batas);
+        const masalahRapor = masalahBatasNilai(nilaiAkhir, batas);
         const tuntas = nilaiAkhir !== null && nilaiAkhir >= cfg.kkm;
         const predikat = nilaiAkhir >= 90 ? 'Sangat Baik' : tuntas ? 'Tuntas' : 'Perlu Bimbingan';
         const statusOtomatis = terapkanKetercapaianOtomatis(mapelAktif, dataNilai, cfg, tpAktif);
@@ -3467,6 +4087,15 @@
                   <i data-lucide="rotate-ccw" class="w-2.5 h-2.5"></i> Reset
                 </button>
               </div>
+              ${masalahAwal ? `
+              <div class="mt-1.5 p-2 rounded-lg border ${masalahRapor ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'} text-[11px] space-y-1" data-remedial="${s.nis}">
+                <p><b>Nilai awal ${nilaiAwalBaris}: ${masalahAwal}</b> (rentang ${batas.minimum}–${batas.maksimum}).</p>
+                <label class="flex items-center gap-2">Nilai perbaikan
+                  <input type="number" min="${batas.minimum}" max="${batas.maksimum}" step="1" value="${sumber.nilaiPerbaikan ?? ''}" aria-label="Nilai perbaikan ${escHtml(s.nama)}"
+                    onchange="updateNilaiPerbaikan('${s.nis}', this.value)" class="w-16 px-1.5 py-0.5 border rounded text-center bg-white font-semibold">
+                </label>
+                <p class="${masalahRapor ? 'text-rose-700' : 'text-emerald-700'}">${masalahRapor ? `Rapor tercetak "${masalahRapor}" sampai nilai perbaikan diisi.` : `Nilai rapor memakai nilai perbaikan ${nilaiAkhir}.`}</p>
+              </div>` : ''}
             </td>
             <td class="p-3 min-w-[260px]">
               <div class="bg-slate-50 p-2 rounded border border-slate-200">
@@ -3504,6 +4133,13 @@
                     ${mapelOptions}
                   </select>
                 </div>
+                <div>
+                  <label for="cara-input-nilai" class="block text-[11px] font-bold text-slate-500 uppercase">Cara Input Nilai</label>
+                  <select id="cara-input-nilai" ${guruLain ? 'disabled' : ''} onchange="updatePenilaianConfigField('inputLangsung', this.value === 'langsung')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+                    <option value="komponen" ${!langsung ? 'selected' : ''}>Komponen &amp; TP</option>
+                    <option value="langsung" ${langsung ? 'selected' : ''}>Nilai Akhir Langsung</option>
+                  </select>
+                </div>
                 <div class="text-xs bg-white border border-slate-200 px-3 py-1.5 rounded-lg">
                   <span class="text-[10px] font-bold uppercase text-slate-400 block">Pengajar Aktif</span>
                   <span class="font-semibold text-blue-900">${pengajarAktif}</span>
@@ -3511,21 +4147,22 @@
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${tampilKonfig ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                ${currentUser?.role === 'admin' ? `<button onclick="toggleAturBatasNilai()" class="px-3 py-2 ${tampilAturBatasNilai ? 'bg-sky-700 text-white' : 'bg-sky-50 text-sky-800 border border-sky-200'} rounded-lg text-xs font-semibold" title="Atur rentang nilai akhir rapor (minimal–maksimal) untuk semua guru">Rentang Nilai</button>` : ''}
+                ${langsung ? '' : `<button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${tampilKonfig ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="sliders" class="w-4 h-4"></i> Atur KKM, Bobot % &amp; Jumlah TP
-                </button>
+                </button>`}
                 ${guruLain ? `
                 <button onclick="ambilAlihPenilaianAktif()" class="px-3.5 py-2 bg-white border border-amber-400 text-amber-800 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <i data-lucide="pencil" class="w-4 h-4"></i> Ubah sebagai guru mapel
                 </button>
                 <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 ` : `
-                <button onclick="openModalTP()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-bold flex items-center gap-1.5 shadow-md ring-2 ring-amber-300">
+                ${langsung ? '' : `<button onclick="openModalTP()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-bold flex items-center gap-1.5 shadow-md ring-2 ring-amber-300">
                   <i data-lucide="pencil" class="w-4 h-4"></i> Ketik / Ubah TP${belumDiatur && !cfg.jumlahTp ? '' : ` (${tpAktif.length} TP)`}
                 </button>
                 <button onclick="resetNilaiKelasMapel()" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Reset Kelas
-                </button>
+                </button>`}
                 <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 <button onclick="simpanNilaiKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai &amp; Pengaturan
@@ -3542,15 +4179,24 @@
             <div class="mx-4 mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-[220px]">
                 <p class="text-xs font-bold text-emerald-900">Impor Nilai melalui Excel</p>
-                <p class="text-[11px] text-emerald-800">Unduh template sesuai kelas, mapel, jumlah formatif dan TP aktif. Isi nilai lalu unggah kembali.</p>
+                <p class="text-[11px] text-emerald-800">${langsung ? 'Unduh template, isi kolom Nilai Akhir (sel kosong dilewati), lalu unggah kembali.' : 'Unduh template sesuai kelas, mapel, jumlah formatif dan TP aktif. Isi nilai lalu unggah kembali.'}</p>
               </div>
               <div class="flex flex-wrap gap-2">
+                ${bolehGabungNilai(selectedKelas, mapelAktif) ? '<button type="button" onclick="bukaGabungNilai()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold">Gabungkan Nilai 2 Guru</button>' : ''}
                 <button onclick="downloadTemplateNilaiExcel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold"><i data-lucide="file-down" class="w-3.5 h-3.5 inline"></i> Unduh Template Excel</button>
                 <label for="nilai-excel-input" class="cursor-pointer px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold"><i data-lucide="file-up" class="w-3.5 h-3.5 inline"></i> Pilih File Excel</label>
                 <input id="nilai-excel-input" type="file" accept=".xlsx,.xls" class="hidden" onchange="handleImportNilaiExcel(event)">
               </div>
             </div>
             `}
+
+            ${htmlAturBatasNilai()}
+            ${langsung ? `
+            <p id="info-nilai-langsung" class="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">Cara input <b>Nilai Akhir Langsung</b>: ketik nilai akhir rapor yang sudah dihitung (0–100). KKM, komponen, dan TP tidak dipakai; deskripsi capaian di rapor memakai deskripsi yang sudah tersimpan. Nilai baru tersimpan ke Google Sheets setelah menekan <b>Simpan Nilai &amp; Pengaturan</b>.</p>
+            ` : ''}
+            ${batas && !belumDiatur ? `
+            <p id="info-batas-nilai" class="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">Rentang nilai akhir rapor: <b>${batas.minimum}–${batas.maksimum}</b>. Nilai di bawah ${batas.minimum} perlu remedial dan di atas ${batas.maksimum} perlu dikoreksi; isi nilai perbaikan agar rapor tidak tercetak "Perlu remedial"/"Perlu koreksi".</p>
+            ` : ''}
 
             ${belumDiatur ? `
             <div class="p-3.5 rounded-xl border-2 border-amber-400 bg-amber-50 text-sm text-amber-950 flex items-start gap-2">
@@ -3662,9 +4308,10 @@
                 <tr>
                   <th class="p-3 text-center w-12">No</th>
                   <th class="p-3">Nama Peserta Didik</th>
-                  <th class="p-3">Pengisian Nilai per TP &amp; Asesmen (KKM: ${cfg.kkm})</th>
+                  ${langsung ? `<th class="p-3">Nilai Akhir Rapor</th>
+                  <th class="p-3">Deskripsi Capaian (tersimpan)</th>` : `<th class="p-3">Pengisian Nilai per TP &amp; Asesmen (KKM: ${cfg.kkm})</th>
                   <th class="p-3">Ketercapaian TP (Otomatis ≥ ${cfg.kkm})</th>
-                  <th class="p-3">Deskripsi Capaian Kompetensi (Otomatis)</th>
+                  <th class="p-3">Deskripsi Capaian Kompetensi (Otomatis)</th>`}
                 </tr>
               </thead>
               <tbody>${rows}</tbody>
@@ -3678,6 +4325,7 @@
 
     function getNilaiExcelColumns(cfg) {
       const cols = ["NIS", "Nama Siswa", "Kelas", "Mata Pelajaran"];
+      if (cfg.inputLangsung) return [...cols, "Nilai Akhir"];
       for (let i = 0; i < cfg.jumlahFormatif; i++) cols.push(`Formatif ${i + 1}`);
       for (let i = 0; i < cfg.jumlahTp; i++) cols.push(`Sumatif TP${i + 1}`);
       if (cfg.pakaiSumatifAkhir) cols.push("Sumatif Akhir");
@@ -3692,6 +4340,7 @@
       const cols = getNilaiExcelColumns(cfg);
       const rows = getFilteredSiswa().map(s => {
         ensureSiswaDefaults(s);
+        if (cfg.inputLangsung) return [String(s.nis), s.nama, s.kelas, mapel, nilaiAkhirTerisi(s.nilaiMapel[mapel]) ?? ""];
         const d = ensureKomponenNilai(s.nilaiMapel[mapel] || {}, cfg);
         const row = [String(s.nis), s.nama, s.kelas, mapel];
         for (let i = 0; i < cfg.jumlahFormatif; i++) row.push(Number(d.formatif[i] || 0));
@@ -3706,9 +4355,9 @@
       XLSX.utils.book_append_sheet(wb, ws, "Template Nilai");
       const info = XLSX.utils.aoa_to_sheet([
         ["PETUNJUK PENGISIAN TEMPLATE NILAI"],
-        ["Kelas", selectedKelas], ["Mata Pelajaran", mapel], ["KKM", cfg.kkm],
+        ["Kelas", selectedKelas], ["Mata Pelajaran", mapel], ...(cfg.inputLangsung ? [["Cara Input", "Nilai Akhir Langsung"]] : [["KKM", cfg.kkm]]),
         ["1. Jangan mengubah kolom NIS, Nama Siswa, Kelas, dan Mata Pelajaran."],
-        ["2. Isi nilai angka 0–100 pada kolom Formatif, Sumatif TP, dan Sumatif Akhir (jika tersedia)."],
+        [cfg.inputLangsung ? "2. Isi nilai akhir rapor yang sudah dihitung (angka 0–100) pada kolom Nilai Akhir." : "2. Isi nilai angka 0–100 pada kolom Formatif, Sumatif TP, dan Sumatif Akhir (jika tersedia)."],
         ["3. Baris siswa dicocokkan berdasarkan NIS. Jangan menghapus atau menggandakan NIS."],
         ["4. Kolom nilai yang dikosongkan tidak akan mengubah nilai yang sudah tersimpan."],
         ["5. Simpan sebagai .xlsx, lalu unggah melalui menu Impor Nilai."],
@@ -3746,6 +4395,7 @@
           const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
           const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
 
+          if (cfg.inputLangsung) { imporNilaiLangsungExcel(data, headerMap, mapelAktif); return; }
           // Kolom nilai yang dikenali
           const kolF = [], kolS = [];
           for (let i = 1; i <= cfg.jumlahFormatif; i++) kolF.push(cari("formatif" + i, "f" + i));
@@ -3788,7 +4438,7 @@
             f.forEach((n, i) => { if (n !== null) d.formatif[i] = n; });
             lm.forEach((n, i) => { if (n !== null) d.sumatifLingkup[i] = n; });
             if (sa !== null) d.sumatifAkhir = sa;
-            d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+            aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batasNilaiMapel(s.kelas, mapelAktif));
             terapkanKetercapaianOtomatis(mapelAktif, d, cfg, tpAktif);
             catatDrafNilai(s, mapelAktif, d, false);
             updated++;
@@ -3823,7 +4473,7 @@
       if (jenis === 'f') d.formatif[idx] = num;
       if (jenis === 's') d.sumatifLingkup[idx] = num;
       if (jenis === 'sa') d.sumatifAkhir = num;
-      d.nilai = hitungNilaiAkhirFleksibel(d, cfg);
+      aturNilaiAwalBaru(d, hitungNilaiAkhirFleksibel(d, cfg), batasNilaiMapel(s.kelas, mapelAktif));
       terapkanKetercapaianOtomatis(mapelAktif, d, cfg, getTpListForScope(selectedKelas, mapelAktif));
       catatDrafNilai(s, mapelAktif, d);
       renderInputNilai(document.getElementById('main-content'));
@@ -3903,7 +4553,7 @@
       const kunciGuru = pengguna.idPenilaian ? `${pengguna.idPenilaian}/${periodePenilaian()}` : null;
       const pengaturan = {
         revisi, disimpanPada: Date.now(),
-        config: Object.fromEntries(Object.keys(pengaturanBawaan).map(k => [k, cfg[k]]))
+        config: { ...Object.fromEntries(Object.keys(pengaturanBawaan).map(k => [k, cfg[k]])), ...(cfg.inputLangsung ? { inputLangsung: true } : {}) }
       };
       const siswaList = getFilteredSiswa();
       const snapshot = siswaList.map(s => {
@@ -4557,8 +5207,9 @@
               </select>
               <p class="text-[10px] text-slate-400 mt-1">Dicetak hanya pada rapor Semester Genap.</p>
             </td>
-            <td class="p-3">
-              <textarea rows="2" onchange="updateWalasField('${s.nis}', 'catatan', this.value)" class="w-full p-2 border rounded text-xs">${s.catatanWalas}</textarea>
+            <td class="p-3 min-w-[280px]">
+              <textarea rows="${catatanWalasKosong(s.catatanWalas) ? 2 : 5}" onchange="updateWalasField('${s.nis}', 'catatan', this.value)" class="w-full p-2 border rounded text-xs leading-relaxed ${nisCatatanOtomatis.has(String(s.nis)) ? 'bg-violet-50 border-violet-300' : ''}">${escHtml(s.catatanWalas ?? '')}</textarea>
+              <button type="button" onclick="buatUlangCatatanSiswa('${s.nis}')" class="mt-1 text-[10px] font-semibold text-violet-700 hover:underline" title="Buat catatan otomatis untuk siswa ini saja">${catatanWalasKosong(s.catatanWalas) ? 'Buat otomatis' : 'Buat ulang otomatis'}</button>
             </td>
           </tr>
         `;
@@ -4570,7 +5221,7 @@
           <div class="p-4 bg-slate-50 border-b flex flex-wrap justify-between items-center gap-3">
             <div class="flex items-center gap-3">
               <label class="text-xs font-bold uppercase text-slate-500">Pilih Kelas:</label>
-              <select onchange="selectedKelas = this.value; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+              <select onchange="selectedKelas = this.value; pesanCatatanOtomatis = null; pesanImporAbsensi = null; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
                 ${kelasOptions}
               </select>
             </div>
@@ -4581,11 +5232,29 @@
               <button onclick="resetWalasKelas()" class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="trash-2" class="w-4 h-4"></i> Reset Semua Data Walas
               </button>
+              <button onclick="document.getElementById('absensi-file-input').click()" class="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Isi Sakit/Izin/Alpa dari file Excel atau CSV (kolom: nis, nama, sakit, izin, alpa)">
+                <i data-lucide="file-up" class="w-4 h-4"></i> Impor Absensi (Excel/CSV)
+              </button>
+              <input type="file" id="absensi-file-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleImportAbsensi(event)">
+              <button onclick="bukaCatatanOtomatis()" class="px-3.5 py-2 bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Isi catatan wali kelas seluruh siswa kelas ini dari nilai, kehadiran, dan ekstrakurikuler">
+                <i data-lucide="sparkles" class="w-4 h-4"></i> Buat Catatan Otomatis
+              </button>
               <button onclick="simpanWalasKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="save" class="w-4 h-4"></i> Simpan Data Wali Kelas
               </button>
             </div>
           </div>
+          ${pesanImporAbsensi && pesanImporAbsensi.kelas === selectedKelas ? `
+          <div id="info-impor-absensi" class="mx-4 mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+            Absensi dari file masuk untuk <b>${pesanImporAbsensi.jumlah} siswa</b>${pesanImporAbsensi.dilewati ? `, ${pesanImporAbsensi.dilewati} nama di file dilewati` : ''}.
+            Data ini <b>belum tersimpan</b>. Periksa kolom Ketidakhadiran, lalu tekan <b>Simpan Data Wali Kelas</b>.
+          </div>` : ''}
+          ${pesanCatatanOtomatis && pesanCatatanOtomatis.kelas === selectedKelas ? `
+          <div id="info-catatan-otomatis" class="mx-4 mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
+            Catatan otomatis dibuat untuk <b>${pesanCatatanOtomatis.dibuat} siswa</b>${pesanCatatanOtomatis.dilewati ? `, ${pesanCatatanOtomatis.dilewati} catatan yang sudah ditulis tidak diubah` : ''}.
+            ${pesanCatatanOtomatis.tanpaNilai ? `${pesanCatatanOtomatis.tanpaNilai} siswa belum punya nilai tersimpan, jadi catatannya belum memuat penilaian mapel.` : ''}
+            Periksa dan ubah bila perlu (kotak berwarna ungu), lalu tekan <b>Simpan Data Wali Kelas</b>.
+          </div>` : ''}
           <div class="overflow-x-auto">
             <table class="w-full text-sm text-left">
               <thead class="bg-blue-950 text-white text-xs uppercase">
@@ -4603,6 +5272,423 @@
           </div>
         </div>
       `;
+    }
+
+    // ==================== CATATAN WALI KELAS OTOMATIS ====================
+    // Diporting dari e-Rapor SMK (fitur "Buat Catatan Otomatis"), disesuaikan untuk SMP: tanpa PKL,
+    // mapel BK (layanan) tidak dihitung dalam rata-rata, penutup per tingkat VII/VIII/IX.
+    // Satu klik membuat catatan wali kelas untuk satu kelas, tanpa layanan AI luar (berbasis aturan + templat).
+    // Bahan: nilai akhir mapel (rata-rata, mapel terkuat/terlemah, di bawah KKM), ketidakhadiran
+    // (sakit, izin, tanpa keterangan), dan ekstrakurikuler + predikatnya. Variasi kalimat dipilih agar merata
+    // di satu kelas (kalimat yang paling jarang dipakai didahulukan). Hasil hanya mengisi kotak catatan;
+    // wali kelas tetap memeriksa lalu menekan "Simpan Data Wali Kelas".
+    const CATATAN_WALAS_BAWAAN = [
+      'Tetap semangat belajar dan jaga kedisiplinan.',
+      'Pertahankan prestasi belajarmu dan terus tingkatkan kedisiplinan.'
+    ];
+    const putaranCatatanOtomatis = {};
+    const nisCatatanOtomatis = new Set();
+    let pesanCatatanOtomatis = null;
+
+    function catatanWalasKosong(teks) {
+      const t = String(teks ?? '').replace(/\s+/g, ' ').trim();
+      return !t || t === '-' || t === '0' || CATATAN_WALAS_BAWAAN.includes(t);
+    }
+
+    function hashTeks(teks) {
+      let h = 2166136261;
+      for (const ch of String(teks)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+      return h >>> 0;
+    }
+
+    // Nama sapaan: kata pertama nama (huruf kapital di awal). Singkatan (M., MHD) dan "Muhammad"
+    // dilewati bila ada kata berikutnya, agar sapaan lebih wajar ("Ananda Rizki", bukan "Ananda M.").
+    function namaSapaanSiswa(nama) {
+      const kata = String(nama || '').replace(/[^A-Za-z.'\s-]/g, ' ').split(/\s+/).filter(Boolean);
+      const lewati = /^(M|MH|MHD|MOH|MOCH|MUH|MUHD|MUHAMMAD|MUHAMAD|MOHAMMAD|MOHAMAD|MOCHAMMAD|MOCHAMAD|MUCHAMMAD)\.?$/i;
+      let pilih = kata.find((k, i) => !(lewati.test(k) || /\.$/.test(k) || k.length <= 1) || i === kata.length - 1) || kata[0] || '';
+      pilih = pilih.replace(/\.$/, '');
+      return pilih.toLowerCase().replace(/(^|[-'])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    }
+
+    function daftarKalimat(list) {
+      if (list.length <= 1) return list.join('');
+      return list.slice(0, -1).join(', ') + ' dan ' + list[list.length - 1];
+    }
+
+    function predikatEkskul(ket) {
+      const t = String(ket || '').trim().toLowerCase();
+      if (!t || t === '-' || t === '0') return '';
+      if (/kurang|^d$|tidak aktif|jarang/.test(t)) return 'kurang';
+      if (/cukup|^c$/.test(t)) return 'cukup';
+      if (/sangat baik|amat baik|^a$|istimewa|sangat aktif|memuaskan|juara|teladan/.test(t)) return 'sangat baik';
+      if (/baik|^b$|aktif/.test(t)) return 'baik';
+      return '';
+    }
+
+    // Ringkasan seluruh komponen penilaian satu siswa (dipakai juga oleh pengujian).
+    // Mapel akademik saja (wajib, pilihan, muatan lokal), sama dengan jumlah/rata-rata di Leger; BK tidak dihitung.
+    function profilCatatanSiswa(s) {
+      ensureSiswaDefaults(s);
+      const st = getStrukturKurikulumSmp(s.kelas);
+      const nilai = [];
+      for (const mapel of [...st.wajib, ...st.pilihan, ...st.muatanLokal]) {
+        const data = s.nilaiMapel?.[mapel];
+        const na = nilaiAkhirTerisi(data);
+        if (na === null) continue;
+        const kkm = kkmCatatanMapel(s, mapel, data);
+        nilai.push({ mapel, nama: labelMapelCetak(mapel, s), na, kkm });
+      }
+      const rata = nilai.length ? nilai.reduce((t, n) => t + n.na, 0) / nilai.length : 0;
+      const urut = [...nilai].sort((a, b) => b.na - a.na || a.nama.localeCompare(b.nama));
+      const atas = urut.length ? urut[0].na : 0;
+      const kuat = urut.filter(n => n.na >= atas - 1 && n.na >= 75).slice(0, 2);
+      const bawahKkm = nilai.filter(n => n.na < n.kkm).sort((a, b) => a.na - b.na);
+      const terlemah = urut.length >= 3 ? urut[urut.length - 1] : null;
+      const ekskul = (Array.isArray(s.ekskul) ? s.ekskul : [])
+        .map(e => ({ nama: String(e?.nama ?? '').trim(), predikat: predikatEkskul(e?.ket) }))
+        .filter(e => e.nama && e.nama !== '-' && e.nama !== '0');
+      return {
+        nama: namaSapaanSiswa(s.nama),
+        tingkat: st.tingkat,
+        jumlahMapel: nilai.length, rata, kuat, bawahKkm,
+        selisih: urut.length ? atas - urut[urut.length - 1].na : 0,
+        terlemah,
+        sakit: angkaAbsensi(s.absensi?.sakit), izin: angkaAbsensi(s.absensi?.izin), alpa: angkaAbsensi(s.absensi?.alpa),
+        ekskul
+      };
+    }
+
+    // KKM mapel: dari pengaturan penilaian guru mapel yang terakhir menyimpan nilai kelas+mapel ini
+    // (pengaturanGuru di komponen nilai), lalu KKM yang tersimpan bersama nilai siswa (kktp), lalu 75.
+    function kkmCatatanMapel(s, mapel, data) {
+      const sah = v => Number(v) >= 1 && Number(v) <= 100;
+      const pemilik = pemilikPenilaian(s.kelas, mapel);
+      const kkmGuru = pemilik?.pengaturan?.config?.kkm;
+      if (sah(kkmGuru)) return Number(kkmGuru);
+      if (sah(data?.kktp)) return Number(data.kktp);
+      const batas = batasNilaiMapel(s.kelas, mapel);
+      if (batas) return batas.minimum;
+      return 75;
+    }
+
+    function levelAkademik(p) {
+      if (!p.jumlahMapel) return 'kosong';
+      const r = p.rata;
+      if (r >= 90 && !p.bawahKkm.length) return 'istimewa';
+      if (r >= 85 && p.bawahKkm.length <= 1) return 'sangatBaik';
+      if (r >= 78) return 'baik';
+      if (r >= 70) return 'cukup';
+      return 'perlu';
+    }
+
+    const TEMPLAT_CATATAN = {
+      pembuka: {
+        istimewa: [
+          'Selamat, Ananda {nama}! Hasil belajar semester ini sangat istimewa dengan rata-rata nilai {rata}.',
+          'Ananda {nama} meraih prestasi belajar yang istimewa pada semester ini dan konsisten unggul di hampir semua mata pelajaran.',
+          'Prestasi belajar Ananda {nama} semester ini sangat membanggakan, dengan capaian tinggi yang merata di seluruh mata pelajaran.',
+          'Luar biasa, Ananda {nama}. Ketekunan belajarmu membuahkan hasil yang istimewa dengan rata-rata {rata}.'
+        ],
+        sangatBaik: [
+          'Ananda {nama} menunjukkan hasil belajar yang sangat baik pada semester ini dengan rata-rata nilai {rata}.',
+          'Selamat, Ananda {nama}. Capaian belajarmu semester ini tergolong sangat baik.',
+          'Hasil belajar Ananda {nama} pada semester ini sangat baik dan mencerminkan kesungguhan dalam belajar.',
+          'Ananda {nama} telah menunjukkan kemampuan akademik yang sangat baik selama semester ini.'
+        ],
+        baik: [
+          'Ananda {nama} menunjukkan hasil belajar yang baik pada semester ini dengan rata-rata nilai {rata}.',
+          'Secara umum, capaian belajar Ananda {nama} pada semester ini sudah baik.',
+          'Ananda {nama} telah mengikuti pembelajaran dengan baik dan memperoleh hasil yang memuaskan.',
+          'Hasil belajar Ananda {nama} semester ini baik dan menunjukkan perkembangan yang positif.'
+        ],
+        cukup: [
+          'Ananda {nama} telah berusaha mengikuti pembelajaran dengan cukup baik pada semester ini.',
+          'Capaian belajar Ananda {nama} pada semester ini cukup baik, dengan rata-rata nilai {rata}.',
+          'Ananda {nama} menunjukkan hasil belajar yang cukup dan masih dapat berkembang lebih jauh.',
+          'Secara umum, hasil belajar Ananda {nama} semester ini sudah cukup baik.'
+        ],
+        perlu: [
+          'Ananda {nama} telah mengikuti pembelajaran semester ini, namun hasil belajarnya masih perlu ditingkatkan.',
+          'Capaian belajar Ananda {nama} pada semester ini belum optimal dan masih dapat ditingkatkan.',
+          'Ananda {nama} memiliki potensi untuk berkembang, meskipun hasil belajar semester ini belum maksimal.',
+          'Hasil belajar Ananda {nama} semester ini masih perlu mendapat perhatian lebih dari Ananda dan orang tua.'
+        ],
+        kosong: [
+          'Ananda {nama} telah mengikuti kegiatan pembelajaran pada semester ini.',
+          'Ananda {nama} telah menjalani kegiatan belajar di kelas selama semester ini.',
+          'Selama semester ini, Ananda {nama} telah mengikuti rangkaian kegiatan pembelajaran di sekolah.'
+        ]
+      },
+      kuat: [
+        'Capaian yang paling menonjol terlihat pada {kuat}.',
+        'Kemampuan terbaikmu tampak pada mata pelajaran {kuat}.',
+        'Prestasi tertinggi diraih pada {kuat}; capaian ini patut dibanggakan.',
+        'Ananda sangat menguasai {kuat}; kembangkan terus potensi ini.'
+      ],
+      remedial: [
+        'Ananda masih perlu memperbaiki nilai {lemah} agar mencapai ketuntasan minimal.',
+        'Nilai {lemah} belum memenuhi KKM, sehingga Ananda perlu mengikuti perbaikan dengan sungguh-sungguh.',
+        'Perhatian lebih perlu diberikan pada {lemah} yang capaiannya belum tuntas.',
+        'Tingkatkan usaha belajar pada {lemah} agar nilainya dapat mencapai KKM.'
+      ],
+      remedialBanyak: [
+        'Masih ada {jumlah} mata pelajaran yang belum tuntas, terutama {lemah}; jadwalkan waktu belajar yang teratur dan jangan ragu bertanya kepada guru.',
+        'Sebanyak {jumlah} mata pelajaran belum memenuhi KKM, di antaranya {lemah}, sehingga Ananda perlu belajar lebih tekun dengan pendampingan orang tua.',
+        'Ananda perlu menuntaskan {jumlah} mata pelajaran yang masih di bawah KKM, khususnya {lemah}, melalui program perbaikan.'
+      ],
+      merata: [
+        'Tingkatkan lagi capaian pada {lemah} agar hasil belajar semakin merata.',
+        'Mata pelajaran {lemah} masih dapat ditingkatkan agar prestasimu semakin seimbang.',
+        'Berikan perhatian lebih pada {lemah} supaya hasilnya setara dengan mata pelajaran lain.'
+      ],
+      absen: {
+        sempurna: [
+          'Kehadiran Ananda sangat baik tanpa ketidakhadiran selama semester ini, mencerminkan kedisiplinan yang patut dicontoh.',
+          'Ananda selalu hadir sepanjang semester ini, sebuah wujud kedisiplinan yang membanggakan.',
+          'Kedisiplinan Ananda dalam kehadiran sangat baik; pertahankan sikap ini.',
+          'Catatan kehadiran Ananda penuh tanpa absen, teruslah menjaga kedisiplinan ini.'
+        ],
+        ringan: [
+          'Kehadiran Ananda sudah baik; tetap jaga kesehatan dan kedisiplinan agar pembelajaran tidak terlewat.',
+          'Tingkat kehadiran Ananda baik, semoga dapat terus dipertahankan pada semester berikutnya.',
+          'Kehadiran Ananda tergolong baik dan perlu terus dijaga.'
+        ],
+        sakit: [
+          'Ananda tercatat {sakit} hari tidak hadir karena sakit; semoga senantiasa sehat agar dapat mengikuti pembelajaran secara penuh.',
+          'Jaga kesehatan dengan baik, karena ketidakhadiran akibat sakit ({sakit} hari) dapat membuat Ananda tertinggal materi.',
+          'Semoga Ananda selalu diberi kesehatan; ketidakhadiran karena sakit selama {sakit} hari hendaknya diimbangi dengan mengejar materi yang terlewat.'
+        ],
+        izin: [
+          'Ketidakhadiran karena izin cukup banyak ({izin} hari), sehingga diharapkan dapat dikurangi agar Ananda tidak tertinggal materi.',
+          'Ananda tercatat {izin} hari izin; usahakan untuk lebih sering hadir agar pembelajaran tetap optimal.',
+          'Kurangi ketidakhadiran karena izin ({izin} hari) agar Ananda dapat mengikuti seluruh kegiatan belajar.'
+        ],
+        alpaRingan: [
+          'Masih terdapat {alpa} hari tidak hadir tanpa keterangan, sehingga kedisiplinan kehadiran perlu ditingkatkan.',
+          'Perhatikan kedisiplinan kehadiran karena masih ada {alpa} hari tanpa keterangan.',
+          'Ananda diharapkan tidak lagi absen tanpa keterangan seperti yang tercatat sebanyak {alpa} hari pada semester ini.'
+        ],
+        alpaBerat: [
+          'Tercatat {alpa} hari tidak hadir tanpa keterangan; kedisiplinan kehadiran perlu menjadi perhatian utama, dan orang tua diharapkan turut memantau.',
+          'Ketidakhadiran tanpa keterangan sebanyak {alpa} hari perlu segera diperbaiki dengan dukungan dan pengawasan orang tua.',
+          'Kehadiran Ananda perlu ditingkatkan secara serius karena terdapat {alpa} hari tanpa keterangan; mohon kerja sama orang tua untuk memantaunya.'
+        ]
+      },
+      ekskul: {
+        'sangat baik': [
+          'Keaktifan Ananda dalam {ekskul} sangat baik dan patut dipertahankan.',
+          'Ananda berprestasi sangat baik dalam kegiatan {ekskul}; teruslah mengembangkan bakat tersebut.',
+          'Partisipasi Ananda di {ekskul} sangat membanggakan dan menunjukkan jiwa kepemimpinan yang baik.'
+        ],
+        baik: [
+          'Ananda juga aktif mengikuti {ekskul}; teruslah mengembangkan minat dan karakter melalui kegiatan tersebut.',
+          'Keikutsertaan Ananda dalam {ekskul} sudah baik dan dapat terus ditingkatkan.',
+          'Pertahankan keaktifanmu dalam {ekskul} sebagai sarana mengembangkan diri.'
+        ],
+        cukup: [
+          'Partisipasi Ananda dalam {ekskul} perlu lebih ditingkatkan agar manfaatnya terasa optimal.',
+          'Ananda diharapkan lebih aktif lagi dalam kegiatan {ekskul}.',
+          'Tingkatkan keterlibatanmu dalam {ekskul} untuk mengasah keterampilan dan kerja sama.'
+        ],
+        tidakAda: [
+          'Ananda dianjurkan mengikuti kegiatan ekstrakurikuler untuk mengembangkan minat, bakat, dan kepemimpinan.',
+          'Cobalah bergabung dalam kegiatan ekstrakurikuler sebagai sarana mengembangkan diri di luar kelas.',
+          'Kegiatan ekstrakurikuler dapat menjadi wadah yang baik bagi Ananda untuk menyalurkan bakat dan minat.'
+        ]
+      },
+      penutup: {
+        tinggi: [
+          'Pertahankan prestasi ini dan teruslah berkembang.',
+          'Terus jaga semangat belajar dan raih prestasi yang lebih tinggi.',
+          'Semoga prestasi ini menjadi motivasi untuk terus berkarya.',
+          'Teruslah menjadi teladan bagi teman-temanmu.'
+        ],
+        sedang: [
+          'Tingkatkan terus semangat belajarmu, Ananda pasti mampu meraih hasil yang lebih baik.',
+          'Dengan belajar lebih tekun, hasil yang lebih baik pasti dapat diraih.',
+          'Tetap semangat dan terus kembangkan kemampuanmu.',
+          'Jadikan semester berikutnya lebih baik lagi dengan belajar yang teratur.'
+        ],
+        rendah: [
+          'Dengan ketekunan dan dukungan orang tua, Ananda pasti mampu meraih hasil yang lebih baik.',
+          'Jangan berkecil hati; dengan belajar yang tekun dan teratur, Ananda dapat memperbaiki hasil belajar.',
+          'Mari tingkatkan semangat belajar; wali kelas dan guru siap membantu Ananda.',
+          'Bimbingan orang tua di rumah sangat diharapkan agar Ananda dapat meraih hasil yang lebih baik.'
+        ],
+        IX: [
+          'Persiapkan diri dengan baik untuk menghadapi asesmen akhir dan melanjutkan ke jenjang SMA/SMK.',
+          'Manfaatkan sisa masa belajar di SMP untuk mempersiapkan diri melanjutkan pendidikan.'
+        ],
+        VII: [
+          'Teruslah beradaptasi dan bersemangat di lingkungan SMP.',
+          'Jadikan awal masa SMP ini sebagai fondasi yang kuat untuk prestasi berikutnya.'
+        ]
+      }
+    };
+
+    // Pemilih variasi: dahulukan kalimat yang paling jarang dipakai di kelas ini,
+    // dengan urutan acak tetap (berdasarkan NIS dan putaran), agar kalimat tersebar merata.
+    function buatPemilihVariasi() {
+      const pakai = new Map();
+      return (opsi, slot, benih) => {
+        const hitung = opsi.map((_, i) => pakai.get(`${slot}#${i}`) || 0);
+        const min = Math.min(...hitung);
+        const kandidat = opsi.map((_, i) => i).filter(i => hitung[i] === min);
+        const i = kandidat[hashTeks(`${benih}|${slot}`) % kandidat.length];
+        pakai.set(`${slot}#${i}`, hitung[i] + 1);
+        return opsi[i];
+      };
+    }
+
+    function isiTemplat(teks, data) {
+      return teks.replace(/\{(\w+)\}/g, (_, k) => data[k] ?? '');
+    }
+
+    function susunCatatanWalas(s, pilih, putaran = 0) {
+      const p = profilCatatanSiswa(s);
+      const benih = `${s.nis}|${putaran}`;
+      const T = TEMPLAT_CATATAN;
+      const level = levelAkademik(p);
+      const data = {
+        nama: p.nama || 'siswa',
+        rata: fmtAngka(Math.round(p.rata * 10) / 10),
+        kuat: daftarKalimat(p.kuat.map(n => n.nama)),
+        lemah: daftarKalimat(p.bawahKkm.slice(0, 2).map(n => n.nama)),
+        jumlah: p.bawahKkm.length,
+        sakit: p.sakit, izin: p.izin, alpa: p.alpa
+      };
+      const bagian = [];
+      bagian.push({ jenis: 'buka', teks: isiTemplat(pilih(T.pembuka[level], `buka-${level}`, benih), data) });
+      if (p.kuat.length && level !== 'perlu' && p.jumlahMapel >= 3) bagian.push({ jenis: 'kuat', teks: isiTemplat(pilih(T.kuat, 'kuat', benih), data) });
+
+      if (p.bawahKkm.length >= 3) bagian.push({ jenis: 'saran', teks: isiTemplat(pilih(T.remedialBanyak, 'remBanyak', benih), data) });
+      else if (p.bawahKkm.length) bagian.push({ jenis: 'saran', teks: isiTemplat(pilih(T.remedial, 'rem', benih), data) });
+      else if (p.terlemah && p.selisih >= 12 && !p.kuat.some(n => n.mapel === p.terlemah.mapel)) {
+        bagian.push({ jenis: 'merata', teks: isiTemplat(pilih(T.merata, 'merata', benih), { ...data, lemah: p.terlemah.nama }) });
+      }
+
+      let absen;
+      if (p.alpa >= 3) absen = pilih(T.absen.alpaBerat, 'alpaB', benih);
+      else if (p.alpa >= 1) absen = pilih(T.absen.alpaRingan, 'alpaR', benih);
+      else if (p.sakit >= 4 && p.sakit >= p.izin) absen = pilih(T.absen.sakit, 'sakit', benih);
+      else if (p.izin >= 4) absen = pilih(T.absen.izin, 'izin', benih);
+      else if (p.sakit + p.izin === 0) absen = pilih(T.absen.sempurna, 'hadir', benih);
+      else absen = pilih(T.absen.ringan, 'ringan', benih);
+      const kalimatAbsen = [{ jenis: 'absen', teks: isiTemplat(absen, data) }];
+
+      const kegiatan = [];
+      if (p.ekskul.length) {
+        const urutPred = ['sangat baik', 'baik', '', 'cukup', 'kurang'];
+        const utama = [...p.ekskul].sort((a, b) => urutPred.indexOf(a.predikat) - urutPred.indexOf(b.predikat));
+        const pred = utama[0].predikat;
+        const kunci = pred === 'sangat baik' ? 'sangat baik' : (pred === 'cukup' || pred === 'kurang') ? 'cukup' : 'baik';
+        const namaEkskul = daftarKalimat(p.ekskul.slice(0, 2).map(e => e.nama));
+        kegiatan.push({ jenis: 'ekskul', teks: isiTemplat(pilih(T.ekskul[kunci], `eks-${kunci}`, benih), { ...data, ekskul: namaEkskul }) });
+      } else {
+        kegiatan.push({ jenis: 'ekskulAjak', teks: pilih(T.ekskul.tidakAda, 'eks-tidak', benih) });
+      }
+
+      // Urutan kehadiran dan kegiatan diselang-seling antarsiswa.
+      if (hashTeks(`${benih}|urut`) % 2) bagian.push(...kalimatAbsen, ...kegiatan);
+      else bagian.push(...kegiatan, ...kalimatAbsen);
+
+      const penutupLevel = ['istimewa', 'sangatBaik'].includes(level) ? 'tinggi'
+        : (level === 'perlu' || p.bawahKkm.length >= 3 || p.alpa >= 3) ? 'rendah' : 'sedang';
+      const opsiPenutup = [...T.penutup[penutupLevel], ...(T.penutup[p.tingkat] || [])];
+      bagian.push({ jenis: 'tutup', teks: pilih(opsiPenutup, `tutup-${penutupLevel}-${p.tingkat}`, benih) });
+
+      // Panjang wajar untuk kotak catatan rapor: kalimat pelengkap dibuang lebih dulu bila terlalu panjang.
+      const BATAS = 520;
+      const panjang = () => bagian.map(b => b.teks).join(' ').length;
+      for (const jenis of ['tutup', 'ekskulAjak', 'merata', 'kuat']) {
+        if (panjang() <= BATAS) break;
+        const i = bagian.findIndex(b => b.jenis === jenis);
+        if (i >= 0) bagian.splice(i, 1);
+      }
+      return bagian.map(b => b.teks).join(' ');
+    }
+
+    // Membuat catatan untuk siswa di kelas terpilih. mode 'kosong' hanya mengisi catatan yang kosong
+    // (atau masih kalimat bawaan aplikasi); mode 'semua' menimpa semua catatan.
+    function buatCatatanWalasKelas(mode = 'kosong', daftarNis = null) {
+      if (!bolehKelasWalas(selectedKelas)) return { dibuat: 0, dilewati: 0, tanpaNilai: 0, total: 0 };
+      const siswaList = getFilteredSiswa().filter(s => !daftarNis || daftarNis.includes(String(s.nis)));
+      const kunciKelas = String(selectedKelas);
+      putaranCatatanOtomatis[kunciKelas] = (putaranCatatanOtomatis[kunciKelas] || 0) + 1;
+      const pilih = buatPemilihVariasi();
+      let dibuat = 0, dilewati = 0, tanpaNilai = 0;
+      siswaList.forEach(s => {
+        ensureSiswaDefaults(s);
+        if (mode !== 'semua' && !catatanWalasKosong(s.catatanWalas)) { dilewati++; return; }
+        s.catatanWalas = susunCatatanWalas(s, pilih, putaranCatatanOtomatis[kunciKelas]);
+        nisCatatanOtomatis.add(String(s.nis));
+        dibuat++;
+        if (!profilCatatanSiswa(s).jumlahMapel) tanpaNilai++;
+      });
+      return { dibuat, dilewati, tanpaNilai, total: siswaList.length };
+    }
+
+    function bukaCatatanOtomatis() {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const siswaList = getFilteredSiswa();
+      if (!siswaList.length) { alert('Belum ada siswa di kelas ini.'); return; }
+      const kosong = siswaList.filter(s => catatanWalasKosong(s.catatanWalas)).length;
+      const terisi = siswaList.length - kosong;
+      document.getElementById('modal-catatan-otomatis')?.remove();
+      const wadah = document.createElement('div');
+      wadah.id = 'modal-catatan-otomatis';
+      wadah.className = 'no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4';
+      wadah.innerHTML = `
+        <div class="w-full max-w-lg rounded-xl bg-white shadow-xl border border-slate-200">
+          <div class="p-4 border-b">
+            <h3 class="font-bold text-slate-800">Buat Catatan Wali Kelas Otomatis</h3>
+            <p class="text-xs text-slate-500 mt-1">Kelas ${escHtml(selectedKelas)} · ${siswaList.length} siswa</p>
+          </div>
+          <div class="p-4 space-y-3 text-sm text-slate-700">
+            <p class="text-xs leading-relaxed">Catatan disusun dari nilai akhir mapel (rata-rata, mapel terkuat, mapel di bawah KKM), ketidakhadiran, dan ekstrakurikuler beserta predikatnya. Kalimat dibuat bervariasi antarsiswa. Isi data ketidakhadiran dan ekstrakurikuler terlebih dahulu agar catatan lebih tepat.</p>
+            <label class="flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer">
+              <input type="radio" name="mode-catatan-otomatis" value="kosong" ${kosong ? 'checked' : ''} ${kosong ? '' : 'disabled'} class="mt-1">
+              <span><b>Isi yang masih kosong saja</b> (${kosong} siswa)<br><span class="text-xs text-slate-500">Termasuk catatan yang masih berupa kalimat bawaan aplikasi. ${terisi} catatan yang sudah ditulis tidak diubah.</span></span>
+            </label>
+            <label class="flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer">
+              <input type="radio" name="mode-catatan-otomatis" value="semua" ${kosong ? '' : 'checked'} class="mt-1">
+              <span><b>Timpa semua catatan</b> (${siswaList.length} siswa)<br><span class="text-xs text-rose-600">Catatan yang sudah ditulis akan diganti. Pilih ini juga untuk mendapatkan variasi kalimat lain.</span></span>
+            </label>
+            <p class="text-xs text-slate-500">Hasil belum tersimpan. Periksa dan ubah bila perlu, lalu tekan <b>Simpan Data Wali Kelas</b>.</p>
+          </div>
+          <div class="p-4 border-t flex justify-end gap-2">
+            <button type="button" onclick="document.getElementById('modal-catatan-otomatis').remove()" class="px-3.5 py-2 border rounded-lg text-xs font-semibold text-slate-600">Batal</button>
+            <button type="button" onclick="jalankanCatatanOtomatis()" class="px-4 py-2 bg-violet-700 hover:bg-violet-800 text-white rounded-lg text-xs font-semibold">Buat Catatan</button>
+          </div>
+        </div>`;
+      document.body.appendChild(wadah);
+    }
+
+    function jalankanCatatanOtomatis() {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const pilihan = document.querySelector('input[name="mode-catatan-otomatis"]:checked');
+      const mode = pilihan ? pilihan.value : 'kosong';
+      const siswaList = getFilteredSiswa();
+      const terisi = siswaList.filter(s => !catatanWalasKosong(s.catatanWalas)).length;
+      if (mode === 'semua' && terisi &&
+          !confirm(`${terisi} catatan wali kelas yang sudah ditulis di kelas ${selectedKelas} akan diganti dengan catatan otomatis. Lanjutkan?`)) return;
+      document.getElementById('modal-catatan-otomatis')?.remove();
+      const hasil = buatCatatanWalasKelas(mode);
+      pesanCatatanOtomatis = { kelas: selectedKelas, ...hasil };
+      renderWalasInput(document.getElementById('main-content'));
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+    }
+
+    function buatUlangCatatanSiswa(nis) {
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      const s = getFilteredSiswa().find(x => String(x.nis) === String(nis));
+      if (!s) return;
+      if (!catatanWalasKosong(s.catatanWalas) && !nisCatatanOtomatis.has(String(nis)) &&
+          !confirm(`Ganti catatan wali kelas ${s.nama} dengan catatan otomatis?`)) return;
+      buatCatatanWalasKelas('semua', [String(nis)]);
+      renderWalasInput(document.getElementById('main-content'));
+      if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
     }
 
     function updateWalasField(nis, field, val) {
@@ -4661,6 +5747,73 @@
       lucide.createIcons();
     }
 
+    // ==================== IMPOR ABSENSI (Excel/CSV) ====================
+    // Diporting dari e-Rapor SMK. Kolom yang dikenali (huruf besar/kecil bebas): nis (opsional), nama,
+    // sakit (S), izin (I), alpa/alfa/alpha/tanpa keterangan (A). Pencocokan siswa: NIS lebih dulu, bila kosong
+    // atau tidak ada baru memakai nama yang sama persis. Beda dengan SMK: hasil impor hanya mengisi kolom
+    // ketidakhadiran di layar; baru tersimpan ke Google Sheets setelah wali kelas menekan Simpan Data Wali Kelas.
+    let pesanImporAbsensi = null;
+    function handleImportAbsensi(event) {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      if (typeof XLSX === "undefined") { alert("Library Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi."); return; }
+      const kelas = selectedKelas;
+      const norm = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+      const normNama = v => norm(v).toUpperCase();
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          if (currentTab !== 'walas-input' || selectedKelas !== kelas) return;
+          const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+          let hi = -1, col = {};
+          for (let r = 0; r < Math.min(rows.length, 15); r++) {
+            const h = rows[r].map(c => norm(c).toLowerCase());
+            const find = (...names) => h.findIndex(x => names.includes(x));
+            const iNama = find("nama", "nama siswa", "nama peserta didik"), iS = find("sakit", "s"), iI = find("izin", "i"),
+              iA = find("alpa", "alfa", "alpha", "a", "tanpa keterangan");
+            if (iNama >= 0 && iS >= 0 && iI >= 0 && iA >= 0) { hi = r; col = { nis: find("nis"), nama: iNama, s: iS, i: iI, a: iA }; break; }
+          }
+          if (hi < 0) { alert("Kolom tidak dikenali. File harus punya header: nis (opsional), nama, sakit, izin, alpa."); return; }
+
+          const siswaList = getFilteredSiswa();
+          const cocok = [], tidakCocok = [], dipakai = new Set();
+          for (let r = hi + 1; r < rows.length; r++) {
+            const row = rows[r];
+            const nama = norm(row[col.nama]);
+            if (!nama) continue;
+            const nis = col.nis >= 0 ? norm(row[col.nis]).replace(/^'+/, "").replace(/\.0+$/, "") : "";
+            let s = nis ? (siswaList.find(x => String(x.nis) === nis) ||
+              (siswaList.filter(x => nisTampil(x.nis) === nis).length === 1 ? siswaList.find(x => nisTampil(x.nis) === nis) : null)) : null;
+            if (!s) {
+              const samaNama = siswaList.filter(x => normNama(x.nama) === normNama(nama));
+              s = samaNama.length === 1 ? samaNama[0] : null;
+            }
+            if (!s || dipakai.has(s.nis)) { tidakCocok.push(nama); continue; }
+            dipakai.add(s.nis);
+            cocok.push({ s, sakit: angkaAbsensi(row[col.s]), izin: angkaAbsensi(row[col.i]), alpa: angkaAbsensi(row[col.a]) });
+          }
+          if (!cocok.length) { alert(`Tidak ada siswa yang cocok dengan kelas ${kelas}. Pastikan kelas yang dipilih sudah benar.`); return; }
+          const tanpa = siswaList.filter(x => !dipakai.has(x.nis)).map(x => x.nama);
+          let pesan = `Impor absensi untuk kelas ${kelas}:\n\n• ${cocok.length} siswa akan diperbarui (Sakit/Izin/Alpa diganti sesuai file)`;
+          if (tidakCocok.length) pesan += `\n• ${tidakCocok.length} nama di file TIDAK cocok dan dilewati: ${tidakCocok.join(", ")}`;
+          if (tanpa.length) pesan += `\n• ${tanpa.length} siswa kelas ini tidak ada di file, datanya tidak diubah: ${tanpa.join(", ")}`;
+          pesan += `\n\nLanjutkan? Hasil impor masuk ke kolom ketidakhadiran dan baru tersimpan ke Google Sheets setelah Anda menekan Simpan Data Wali Kelas.`;
+          if (!confirm(pesan)) return;
+          cocok.forEach(c => { c.s.absensi = { sakit: c.sakit, izin: c.izin, alpa: c.alpa }; });
+          pesanImporAbsensi = { kelas, jumlah: cocok.length, dilewati: tidakCocok.length };
+          renderWalasInput(document.getElementById('main-content'));
+          if (window.lucide && typeof lucide.createIcons === "function") lucide.createIcons();
+        } catch (err) {
+          alert("Gagal membaca file absensi: " + err.message);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
     function resetWalasKelas() {
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) return;
@@ -4703,6 +5856,16 @@
       try {
         const res = await callGasPost({ action: "saveWalas", items });
         setSyncBadge('online', 'Data Walas Tersimpan');
+        // Catatan otomatis yang sudah tersimpan tidak lagi ditandai ungu.
+        if (res && String(res.status || '').toLowerCase() !== 'error') {
+          siswaList.forEach(s => nisCatatanOtomatis.delete(String(s.nis)));
+          if (pesanCatatanOtomatis?.kelas === selectedKelas) pesanCatatanOtomatis = null;
+          if (pesanImporAbsensi?.kelas === selectedKelas) pesanImporAbsensi = null;
+        }
+        if (currentTab === 'walas-input') {
+          renderWalasInput(document.getElementById('main-content'));
+          if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+        }
         alert(res.message || "Data wali kelas berhasil disimpan!");
       } catch (err) {
         setSyncBadge('local', 'Gagal Simpan');
@@ -5137,7 +6300,7 @@
           <tr${putus ? ' class="rapor-putus-lembar"' : ''}>
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
             <td class="border border-black px-2 py-1.5">${labelMapelCetak(mapel, s)}</td>
-            <td class="border border-black px-2 py-1.5 text-center font-bold">${nilaiAkhirTerisi(data) ?? '-'}</td>
+            <td class="border border-black px-2 py-1.5 text-center font-bold">${masalahBatasNilai(nilaiAkhirTerisi(data), batasNilaiMapel(s.kelas, mapel)) || (nilaiAkhirTerisi(data) ?? '-')}</td>
             <td class="border border-black px-2 py-1.5 text-justify text-xs leading-relaxed">${deskripsiRapor(s, mapel, data) || "-"}</td>
           </tr>
         `;
