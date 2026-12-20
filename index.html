@@ -1778,6 +1778,8 @@
       });
       nilaiBelumDisimpan = false;
       currentUser = null;
+      riwayatData = null;
+      riwayatStatus = '';
       document.getElementById('app-screen').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
     }
@@ -1788,6 +1790,7 @@
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
         { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
+        { id: 'riwayat-database', label: 'Riwayat & Unduh Database', icon: 'archive', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
         { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
       ];
@@ -1857,6 +1860,7 @@
         'walas-input': 'Input Data Wali Kelas (Absensi, Ekskul, Kenaikan Kelas)',
         'leger': 'Leger Nilai Kelas & Peringkat',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
+        'riwayat-database': 'Riwayat & Unduh Database per Semester',
         'akun-guru': 'Daftar & Bagikan Akun Guru / Wali Kelas',
         'data-master': 'Impor Excel Model 8335 & Konfigurasi Google Sheets'
       };
@@ -1868,6 +1872,7 @@
       if (tabId === 'walas-input') renderWalasInput(content);
       if (tabId === 'leger') renderLeger(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
+      if (tabId === 'riwayat-database') renderRiwayatDatabase(content);
       if (tabId === 'akun-guru') renderAkunGuru(content);
       if (tabId === 'data-master') renderDataMaster(content);
       
@@ -4307,6 +4312,379 @@
         <td class="${td} text-center font-bold ${b.rank && b.rank <= 3 ? 'bg-amber-50 text-amber-800' : ''}">${b.rank ? `${b.rank} / ${n}` : '-'}</td></tr>`).join('');
       return { html: `<table class="border-collapse text-xs w-full"><thead>${head}</thead><tbody>${body}</tbody></table>`, jumlahSiswa: baris.length, n, mapel };
     }
+    // ==================== RIWAYAT & UNDUH DATABASE PER SEMESTER ====================
+    // Nilai, TP guru, dan data wali kelas tiap semester sudah tersimpan di tab yang sama (penanda semester).
+    // Yang belum per semester adalah daftar kelas, karena tab Siswa dipakai bersama dan berganti di tahun
+    // ajaran baru. Admin menyimpan "arsip daftar kelas" semester aktif sebagai baris khusus tab TP
+    // (simpanBarisKhusus, tanpa ubah Apps Script). Menu ini membuat file Excel per semester:
+    // wali kelas hanya siswa kelas binaannya, admin seluruh database (tanpa password akun).
+    const MAPEL_ARSIP_SEMESTER = '__erapor_arsip_semester_v1__';
+    const TAHUN_AJARAN_AWAL = 2026;
+    const BATAS_SEL_EXCEL = 32000;
+    let riwayatData = null;
+    let riwayatStatus = '';
+    let riwayatMemuat = false;
+
+    function kunciUrutSemester(sem) {
+      const m = String(sem || '').match(/^(\d{4})\/\d{4}\s+(Ganjil|Genap)$/i);
+      return m ? Number(m[1]) * 2 + (/genap/i.test(m[2]) ? 1 : 0) : 1e9;
+    }
+    function urutkanSemester(daftar) {
+      return [...new Set(daftar.filter(Boolean))].sort((a, b) => kunciUrutSemester(a) - kunciUrutSemester(b) || String(a).localeCompare(String(b)));
+    }
+    function labelSemester(sem) {
+      const [tahun, ...sisa] = String(sem || '').split(/\s+/);
+      return sisa.length ? `Semester ${sisa.join(' ')} ${tahun}` : String(sem || '');
+    }
+    // Pilihan semester di layar login: dari 2026/2027 sampai tahun ajaran berjalan (tahun ajaran baru mulai Juli).
+    function daftarSemesterLogin(tanggal = new Date()) {
+      const tahunBerjalan = tanggal.getMonth() >= 6 ? tanggal.getFullYear() : tanggal.getFullYear() - 1;
+      const hasil = [];
+      for (let t = TAHUN_AJARAN_AWAL; t <= Math.max(TAHUN_AJARAN_AWAL, tahunBerjalan); t++) hasil.push(`${t}/${t + 1} Ganjil`, `${t}/${t + 1} Genap`);
+      return hasil;
+    }
+    function isiPilihanSemesterLogin() {
+      const pilih = document.getElementById('login-semester');
+      if (!pilih) return;
+      const ada = new Set([...pilih.options].map(o => o.value));
+      daftarSemesterLogin().forEach(sem => {
+        if (ada.has(sem)) return;
+        const [tahun, jenis] = sem.split(' ');
+        const opsi = document.createElement('option');
+        opsi.value = sem;
+        opsi.textContent = `${tahun} - Semester ${jenis}`;
+        pilih.appendChild(opsi);
+      });
+    }
+    isiPilihanSemesterLogin();
+
+    function teksSel(v) {
+      const t = v === null || v === undefined ? '' : (typeof v === 'number' ? v : String(v));
+      return typeof t === 'string' && t.length > BATAS_SEL_EXCEL ? t.slice(0, BATAS_SEL_EXCEL) + ' [terpotong]' : t;
+    }
+    function usernameAkun(u) { return String(u?.username || '').replace(/^'+/, '').trim().toLowerCase(); }
+
+    // Arsip daftar kelas per semester dari baris khusus tab TP (kunci = semester). Hanya arsip dari akun admin.
+    function bacaArsipSemester(barisTp, users) {
+      const admin = new Set((users || []).filter(u => String(u.role || '').trim().toLowerCase() === 'admin').map(usernameAkun));
+      const potongan = {};
+      (barisTp || []).forEach(t => {
+        if (!t || String(t.mapel || '') !== MAPEL_ARSIP_SEMESTER || String(t.teacher_key || '').trim().toLowerCase() !== GURU_BARIS_KHUSUS) return;
+        (potongan[String(t.kelas || '')] = potongan[String(t.kelas || '')] || []).push(String(t.deskripsi_tp ?? ''));
+      });
+      const hasil = new Map();
+      Object.entries(potongan).forEach(([semester, isi]) => {
+        const d = rakitBarisKhusus(isi);
+        const oleh = String(d?.oleh || '').trim().toLowerCase();
+        if (!d || d.v !== 1 || d.semester !== semester || !Array.isArray(d.siswa) || !admin.has(oleh)) return;
+        const siswa = d.siswa.filter(Array.isArray)
+          .map(([nis, nisn, nama, kelas]) => ({ nis: String(nis ?? '').trim(), nisn: String(nisn ?? ''), nama: String(nama ?? ''), kelas: String(kelas ?? '') }))
+          .filter(s => s.nis);
+        hasil.set(semester, { semester, oleh, waktu: String(d.waktu || ''), siswa });
+      });
+      return hasil;
+    }
+    function dataArsipSemester(semester, siswa, oleh, waktu) {
+      return { v: 1, semester, oleh, waktu, siswa: siswa.map(s => [String(s.nis), String(s.nisn || ''), String(s.nama || ''), String(s.kelas || '')]) };
+    }
+
+    async function ambilDataRiwayat() {
+      if (!GAS_WEB_APP_URL) throw new Error('Aplikasi belum terhubung ke Google Sheets.');
+      const json = await (await fetch(`${GAS_WEB_APP_URL}?action=getAll`)).json();
+      if (json?.status !== 'ok' || !json.data) throw new Error(json?.message || 'Server tidak mengirim data.');
+      return json.data;
+    }
+    async function muatRiwayatDatabase(paksa = false) {
+      if (riwayatMemuat || (riwayatData && !paksa)) return;
+      riwayatMemuat = true;
+      riwayatStatus = 'Memuat data semua semester dari Google Sheets...';
+      gambarUlangRiwayat();
+      try {
+        riwayatData = await ambilDataRiwayat();
+        riwayatStatus = '';
+      } catch (err) {
+        console.warn('Riwayat database:', err);
+        riwayatStatus = 'Gagal memuat data dari Google Sheets: ' + (err?.message || err) + ' Periksa internet lalu tekan Muat Ulang.';
+      }
+      riwayatMemuat = false;
+      gambarUlangRiwayat();
+    }
+    function gambarUlangRiwayat() {
+      if (currentTab !== 'riwayat-database' || !currentUser) return;
+      renderRiwayatDatabase(document.getElementById('main-content'));
+      lucide.createIcons();
+    }
+
+    function kelasCakupanRiwayat() { return currentUser?.role === 'admin' ? null : kelasWalasDiizinkan(); }
+    // NIS siswa yang boleh masuk unduhan akun ini. null = semua (admin).
+    function nisCakupanRiwayat() {
+      const kelas = kelasCakupanRiwayat();
+      if (!kelas) return null;
+      return new Set((db.siswa || []).filter(s => kelas.includes(s.kelas)).map(s => String(s.nis).trim()));
+    }
+    function labelCakupanRiwayat() {
+      const kelas = kelasCakupanRiwayat();
+      return kelas ? `Kelas ${kelas.join(', ') || '-'}` : 'Seluruh database';
+    }
+    function semesterDiRiwayat(data, arsip) {
+      const dariBaris = [...(data.nilai || []), ...(data.walas || [])].map(r => pecahKunciSemester(r && r.nis).semester);
+      return urutkanSemester([...daftarSemesterLogin(), SEMESTER_DASAR, semesterAktif(), ...dariBaris, ...arsip.keys()]);
+    }
+
+    // Data satu semester, sudah dibatasi cakupan akun.
+    function dataSemesterRiwayat(data, semester, arsip, cakupan) {
+      const boleh = nis => !cakupan || cakupan.has(nis);
+      const nilai = barisSemesterAktif(data.nilai, 'nis', semester).filter(r => r.nis && boleh(r.nis));
+      const walas = barisSemesterAktif(data.walas, 'nis', semester).filter(r => r.nis && boleh(r.nis));
+      const siswaSheets = new Map((data.siswa || []).map(s => [String(s.nis ?? '').trim(), s]).filter(([nis]) => nis));
+      const arsipSem = arsip.get(semester);
+      const siswa = new Map();
+      const tambah = (nis, s, sumberKelas) => {
+        if (!nis || siswa.has(nis) || !boleh(nis)) return;
+        const lama = siswaSheets.get(nis) || {};
+        siswa.set(nis, {
+          nis, nisn: String(s?.nisn ?? lama.nisn ?? '').trim(), nama: String(s?.nama || lama.nama || '').trim(),
+          kelas: String(s?.kelas || lama.kelas || '').trim(), sumberKelas
+        });
+      };
+      if (arsipSem) arsipSem.siswa.forEach(s => tambah(s.nis, s, 'arsip'));
+      [...nilai, ...walas].forEach(r => tambah(String(r.nis).trim(), siswaSheets.get(String(r.nis).trim()), 'sekarang'));
+      if (!arsipSem && semester === semesterAktif()) (db.siswa || []).forEach(s => tambah(String(s.nis).trim(), s, 'sekarang'));
+      const urut = [...siswa.values()].sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+      const kelasCakupan = kelasCakupanRiwayat();
+      const kelasSiswa = new Map(urut.map(s => [s.nis, s.kelas]));
+      // KKM terakhir yang disimpan guru mapel pada semester ini (pengaturan per guru di komponen nilai).
+      const kkm = new Map();
+      nilai.forEach(n => {
+        let komp = {};
+        try { komp = n.komponen_json ? JSON.parse(n.komponen_json) : {}; } catch (_) {}
+        Object.entries(komp?.pengaturanGuru || {}).forEach(([k, p]) => {
+          if (!k.endsWith('/' + semester) || !Number.isFinite(p?.config?.kkm)) return;
+          const kunci = JSON.stringify([String(kelasSiswa.get(n.nis) || '').toUpperCase(), am(n.mapel)]);
+          const lama = kkm.get(kunci);
+          if (!lama || (p.disimpanPada || 0) > lama.t) kkm.set(kunci, { t: p.disimpanPada || 0, kkm: p.config.kkm });
+        });
+      });
+      const tp = new Map();
+      barisSemesterAktif((data.tpList || []).filter(t => t && !String(t.mapel || '').startsWith(AWALAN_BARIS_KHUSUS)), 'teacher_key', semester).forEach(t => {
+        const kelas = String(t.kelas || '').trim();
+        if (kelasCakupan && !kelasCakupan.some(k => k.toUpperCase() === kelas.toUpperCase())) return;
+        const kunci = JSON.stringify([kelas.toUpperCase(), am(t.mapel), String(t.teacher_key || '').toLowerCase()]);
+        if (!tp.has(kunci)) tp.set(kunci, { kelas, mapel: am(t.mapel), guru: String(t.teacher_key || ''), tp: [] });
+        tp.get(kunci).tp.push(String(t.deskripsi_tp ?? ''));
+      });
+      const pengaturan = [...tp.values()].map(p => ({ ...p, kkm: kkm.get(JSON.stringify([p.kelas.toUpperCase(), p.mapel]))?.kkm ?? '' }))
+        .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.mapel.localeCompare(b.mapel));
+      return { semester, nilai, walas, siswa: urut, arsip: arsipSem || null, pengaturan };
+    }
+
+    function ringkasEkskul(w) {
+      try {
+        const daftar = w.ekskul_json ? JSON.parse(w.ekskul_json) : null;
+        if (Array.isArray(daftar) && daftar.length) return daftar.map(e => [e.nama, e.ket].filter(x => x && x !== '-').join(' - ')).filter(Boolean).join('; ');
+      } catch (_) {}
+      const nama = String(w.ekskul_nama || '').split(' | '), ket = String(w.ekskul_ket || '').split(' | ');
+      return nama.map((n, i) => [n, ket[i]].filter(x => x && x !== '-').join(' - ')).filter(Boolean).join('; ');
+    }
+
+    function bukuExcelRiwayat(data, daftarSemester) {
+      const arsip = bacaArsipSemester(data.tpList, data.users);
+      const cakupan = nisCakupanRiwayat();
+      const admin = !cakupan;
+      const semua = daftarSemester.map(sem => dataSemesterRiwayat(data, sem, arsip, cakupan));
+      const banyak = daftarSemester.length > 1;
+      const kolSem = d => banyak ? [d.semester] : [];
+      const judulSem = banyak ? ['Semester'] : [];
+      const peta = new Map(semua.flatMap(d => d.siswa.map(s => [d.semester + '|' + s.nis, s])));
+      const identitas = (d, nis) => { const s = peta.get(d.semester + '|' + nis) || {}; return [nisTampil(nis), s.nama || '', s.kelas || '']; };
+      const namaGuru = new Map((data.users || []).map(u => [usernameAkun(u), String(u.nama || '')]));
+
+      const info = [
+        ['DATABASE e-RAPOR SMP', db.sekolah?.nama || 'SMP Filadelfia Pemangkat'],
+        ['Semester', daftarSemester.map(labelSemester).join(', ')],
+        ['Cakupan', labelCakupanRiwayat()],
+        ['Diunduh oleh', `${currentUser?.nama || ''} (${currentUser?.loginUsername || currentUser?.username || ''})`],
+        ['Waktu unduh', new Date().toLocaleString('id-ID')],
+        [],
+        ['Semester', 'Daftar kelas', 'Siswa', 'Baris nilai', 'Baris data wali kelas']
+      ];
+      semua.forEach(d => info.push([labelSemester(d.semester),
+        d.arsip ? `Arsip semester (disimpan ${new Date(d.arsip.waktu).toLocaleString('id-ID')})` : 'Belum ada arsip: kelas menurut data siswa sekarang',
+        d.siswa.length, d.nilai.length, d.walas.length]));
+      info.push([], ['Catatan', 'Nilai adalah nilai akhir per mapel yang tersimpan di database (tab Nilai). Keputusan kenaikan kelas dicetak di rapor Semester Genap.']);
+      if (!admin) info.push(['', 'Wali kelas hanya mendapat data siswa yang sekarang ada di kelas binaannya.']);
+
+      const lembarSiswa = [[...judulSem, 'NIS', 'NISN', 'Nama', 'Kelas', 'Sumber kelas']];
+      semua.forEach(d => d.siswa.forEach(s => lembarSiswa.push([...kolSem(d), nisTampil(s.nis), s.nisn, s.nama, s.kelas,
+        s.sumberKelas === 'arsip' ? 'Arsip semester' : 'Data siswa sekarang'])));
+
+      const daftarMapel = [...new Set(semua.flatMap(d => d.nilai.map(n => am(String(n.mapel || '')))).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b));
+      const lembarLeger = [[...judulSem, 'NIS', 'Nama', 'Kelas', ...daftarMapel, 'Rata-rata']];
+      semua.forEach(d => d.siswa.forEach(s => {
+        const nilaiS = new Map(d.nilai.filter(n => String(n.nis).trim() === s.nis).map(n => [am(String(n.mapel)), n.nilai_akhir]));
+        const angka = daftarMapel.map(m => nilaiS.has(m) && nilaiS.get(m) !== '' && nilaiS.get(m) !== null ? Number(nilaiS.get(m)) : '');
+        const terisi = angka.filter(v => typeof v === 'number' && !Number.isNaN(v) && v > 0);
+        if (!terisi.length && !d.walas.some(w => String(w.nis).trim() === s.nis) && s.sumberKelas !== 'arsip' && d.semester !== semesterAktif()) return;
+        lembarLeger.push([...kolSem(d), nisTampil(s.nis), s.nama, s.kelas, ...angka.map(v => Number.isNaN(v) ? '' : v),
+          terisi.length ? Math.round(terisi.reduce((a, b) => a + b, 0) / terisi.length * 100) / 100 : '']);
+      }));
+
+      const kunciDasarNilai = ['nis', 'mapel', 'nilai_akhir', 'tp_tercapai', 'tp_bimbingan', 'deskripsi'];
+      const kunciLainNilai = [...new Set(semua.flatMap(d => d.nilai.flatMap(n => Object.keys(n))))].filter(k => !kunciDasarNilai.includes(k));
+      const lembarNilai = [[...judulSem, 'NIS', 'Nama', 'Kelas', 'Mapel', 'Nilai Akhir', 'TP Tercapai', 'TP Perlu Bimbingan', 'Deskripsi', ...kunciLainNilai]];
+      semua.forEach(d => d.nilai.forEach(n => lembarNilai.push([...kolSem(d), ...identitas(d, String(n.nis).trim()), n.mapel, n.nilai_akhir,
+        n.tp_tercapai, n.tp_bimbingan, n.deskripsi, ...kunciLainNilai.map(k => n[k])].map(teksSel))));
+
+      const lembarWalas = [[...judulSem, 'NIS', 'Nama', 'Kelas', 'Sakit', 'Izin', 'Tanpa Keterangan', 'Ekstrakurikuler', 'Kenaikan Kelas', 'Catatan Wali Kelas']];
+      semua.forEach(d => d.walas.forEach(w => lembarWalas.push([...kolSem(d), ...identitas(d, String(w.nis).trim()),
+        w.sakit, w.izin, w.alpa, ringkasEkskul(w), w.kenaikan || '', w.catatan].map(teksSel))));
+
+      const lembarAtur = [[...judulSem, 'Kelas', 'Mapel', 'Guru', 'KKM', 'Tujuan Pembelajaran']];
+      semua.forEach(d => d.pengaturan.forEach(p => lembarAtur.push([...kolSem(d), p.kelas, p.mapel, namaGuru.get(p.guru.toLowerCase()) || p.guru, p.kkm,
+        p.tp.map((t, i) => `TP${i + 1}: ${t}`).join('\n')].map(teksSel))));
+
+      const wb = XLSX.utils.book_new();
+      const pasang = (aoa, nama, lebar) => {
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        if (lebar) ws['!cols'] = lebar.map(wch => ({ wch }));
+        XLSX.utils.book_append_sheet(wb, ws, nama);
+      };
+      const lebarSem = banyak ? [18] : [];
+      pasang(info, 'Info', [26, 60, 10, 12, 20]);
+      pasang(lembarSiswa, 'Siswa', [...lebarSem, 10, 14, 32, 10, 20]);
+      pasang(lembarLeger, 'Leger', [...lebarSem, 10, 32, 10, ...daftarMapel.map(() => 14), 10]);
+      pasang(lembarNilai, 'Nilai', [...lebarSem, 10, 32, 10, 36, 10, 16, 16, 60]);
+      pasang(lembarWalas, 'Absensi Ekskul Kenaikan', [...lebarSem, 10, 32, 10, 7, 7, 10, 36, 20, 60]);
+      pasang(lembarAtur, 'TP dan KKM', [...lebarSem, 10, 36, 24, 6, 80]);
+      if (admin) {
+        const lembarTp = [['Semester', 'Guru', 'Kelas', 'Mapel', 'ID TP', 'Deskripsi TP']];
+        (data.tpList || []).filter(t => t && !String(t.mapel || '').startsWith(AWALAN_BARIS_KHUSUS)).forEach(t => {
+          const p = pecahKunciSemester(t.teacher_key);
+          lembarTp.push([p.semester, p.kunci, t.kelas || '', t.mapel, t.id_tp, t.deskripsi_tp].map(teksSel));
+        });
+        pasang(lembarTp, 'Semua TP', [18, 22, 10, 36, 8, 80]);
+        // Password sengaja tidak ikut.
+        const lembarAkun = [['Username', 'Nama', 'Role', 'Ampu']];
+        (data.users || []).forEach(u => lembarAkun.push([usernameAkun(u), u.nama, u.role, u.ampu].map(teksSel)));
+        pasang(lembarAkun, 'Akun Guru', [22, 32, 10, 60]);
+      }
+      return { wb, ringkas: semua.map(d => ({ semester: d.semester, siswa: d.siswa.length, nilai: d.nilai.length, walas: d.walas.length })) };
+    }
+
+    function namaFileRiwayat(daftarSemester) {
+      const sem = daftarSemester.length > 1 ? 'Semua_Semester' : daftarSemester[0].replace('/', '-');
+      const kelas = kelasCakupanRiwayat();
+      const cakupan = kelas ? kelas.join('_') : 'Seluruh';
+      const tgl = new Date().toISOString().slice(0, 10);
+      return `Database_eRapor_SMP_${sem}_${cakupan}_${tgl}.xlsx`.replace(/[^\w.-]+/g, '_');
+    }
+
+    async function unduhDatabaseSemester(semester) {
+      if (!['admin', 'walas'].includes(currentUser?.role)) { alert('Hanya admin dan wali kelas yang dapat mengunduh database.'); return; }
+      if (currentUser.role === 'walas' && !kelasWalasDiizinkan().length) { alert('Kelas binaan Anda belum ditemukan. Hubungi admin.'); return; }
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Periksa koneksi internet.'); return; }
+      try {
+        riwayatStatus = 'Mengambil data terbaru dari Google Sheets...';
+        gambarUlangRiwayat();
+        riwayatData = await ambilDataRiwayat();
+      } catch (err) {
+        if (!riwayatData) { riwayatStatus = 'Gagal memuat data dari Google Sheets. Periksa internet lalu coba lagi.'; gambarUlangRiwayat(); return; }
+        console.warn('Unduh database memakai data yang sudah dimuat:', err);
+      }
+      const arsip = bacaArsipSemester(riwayatData.tpList, riwayatData.users);
+      const daftar = semester === 'SEMUA' ? semesterDiRiwayat(riwayatData, arsip) : [semester];
+      const { wb } = bukuExcelRiwayat(riwayatData, daftar);
+      XLSX.writeFile(wb, namaFileRiwayat(daftar));
+      riwayatStatus = `File Excel ${semester === 'SEMUA' ? 'semua semester' : labelSemester(semester)} sudah diunduh.`;
+      gambarUlangRiwayat();
+    }
+
+    async function simpanArsipSemesterAktif(tombol) {
+      if (currentUser?.role !== 'admin') { alert('Hanya admin yang dapat menyimpan arsip semester.'); return; }
+      const semester = semesterAktif();
+      const siswa = db.siswa || [];
+      if (!siswa.length) { alert('Data siswa belum dimuat.'); return; }
+      if (!GAS_WEB_APP_URL) { alert('Aplikasi belum terhubung ke Google Sheets.'); return; }
+      if (tombol) tombol.disabled = true;
+      riwayatStatus = `Menyimpan arsip daftar kelas ${labelSemester(semester)}...`;
+      gambarUlangRiwayat();
+      const oleh = String(currentUser.loginUsername || currentUser.username || '').trim().toLowerCase();
+      try {
+        await simpanBarisKhusus(MAPEL_ARSIP_SEMESTER, semester, dataArsipSemester(semester, siswa, oleh, new Date().toISOString()));
+        riwayatData = await ambilDataRiwayat();
+        const tersimpan = bacaArsipSemester(riwayatData.tpList, riwayatData.users).get(semester);
+        riwayatStatus = tersimpan && tersimpan.siswa.length === siswa.length
+          ? `Arsip daftar kelas ${labelSemester(semester)} tersimpan di database (${siswa.length} siswa).`
+          : 'Arsip terkirim, tetapi belum terbaca kembali dari database. Tekan Muat Ulang untuk memeriksa.';
+      } catch (err) {
+        console.warn('Simpan arsip semester:', err);
+        riwayatStatus = 'Arsip BELUM tersimpan: ' + (err?.message || err);
+      }
+      gambarUlangRiwayat();
+    }
+
+    function renderRiwayatDatabase(container) {
+      const admin = currentUser?.role === 'admin';
+      if (!admin && !kelasWalasDiizinkan().length) {
+        container.innerHTML = '<div class="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">Kelas binaan belum ditemukan. Hubungi admin untuk memeriksa data Ampu akun dan nama kelas siswa.</div>';
+        return;
+      }
+      if (!riwayatData && !riwayatMemuat && !riwayatStatus) setTimeout(() => muatRiwayatDatabase(), 0);
+      const escape = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      let isiTabel = '<tr><td colspan="5" class="px-3 py-4 text-sm text-slate-500">Memuat...</td></tr>';
+      let arsipAktif = null;
+      if (riwayatData) {
+        const arsip = bacaArsipSemester(riwayatData.tpList, riwayatData.users);
+        arsipAktif = arsip.get(semesterAktif()) || null;
+        const cakupan = nisCakupanRiwayat();
+        isiTabel = semesterDiRiwayat(riwayatData, arsip).map(sem => {
+          const d = dataSemesterRiwayat(riwayatData, sem, arsip, cakupan);
+          const siswaBernilai = new Set(d.nilai.map(n => String(n.nis).trim())).size;
+          const aktif = sem === semesterAktif();
+          return `<tr class="border-t ${aktif ? 'bg-blue-50' : ''}">
+            <td class="px-3 py-2 font-semibold text-slate-800">${escape(labelSemester(sem))}${aktif ? ' <span class="text-[10px] text-blue-700 font-bold">(sedang dibuka)</span>' : ''}</td>
+            <td class="px-3 py-2 text-slate-700">${siswaBernilai ? `${siswaBernilai} siswa, ${d.nilai.length} nilai` : '<span class="text-slate-400">Belum ada nilai</span>'}</td>
+            <td class="px-3 py-2 text-slate-700">${d.walas.length ? `${d.walas.length} siswa` : '<span class="text-slate-400">-</span>'}</td>
+            <td class="px-3 py-2 text-slate-700">${d.arsip ? `Tersimpan ${escape(new Date(d.arsip.waktu).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }))}` : '<span class="text-amber-700">Belum ada</span>'}</td>
+            <td class="px-3 py-2 text-right"><button onclick="unduhDatabaseSemester(${escape(JSON.stringify(sem))})" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold">Unduh Excel</button></td>
+          </tr>`;
+        }).join('');
+      }
+      container.innerHTML = `
+        <div class="space-y-4">
+          <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-slate-800">Riwayat Database per Semester</h3>
+                <p class="text-xs text-slate-600 mt-1">Data tiap semester tersimpan terpisah di Google Sheets. Unduh file Excel untuk melihat nilai, leger, TP, absensi, ekskul, kenaikan kelas, dan catatan wali kelas semester mana pun.</p>
+                <p class="text-xs text-slate-600 mt-1">Cakupan unduhan Anda: <b>${escape(labelCakupanRiwayat())}</b>${admin ? ' (tanpa password akun)' : ' (siswa yang sekarang ada di kelas binaan Anda)'}.</p>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="muatRiwayatDatabase(true)" ${riwayatMemuat ? 'disabled' : ''} class="px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold">Muat Ulang</button>
+                <button onclick="unduhDatabaseSemester('SEMUA')" ${riwayatData ? '' : 'disabled'} class="px-3 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg text-xs font-semibold">Unduh Semua Semester</button>
+              </div>
+            </div>
+            ${riwayatStatus ? `<p id="riwayat-status" class="mt-3 text-xs font-medium ${/gagal|BELUM/i.test(riwayatStatus) ? 'text-red-700' : 'text-slate-700'}">${escape(riwayatStatus)}</p>` : ''}
+            <div class="mt-3 overflow-x-auto">
+              <table class="w-full text-xs" id="tabel-riwayat-semester">
+                <thead><tr class="bg-slate-50 text-slate-500 uppercase text-[10px] text-left">
+                  <th class="px-3 py-2">Semester</th><th class="px-3 py-2">Nilai tersimpan</th><th class="px-3 py-2">Data wali kelas</th><th class="px-3 py-2">Arsip daftar kelas</th><th class="px-3 py-2"></th>
+                </tr></thead>
+                <tbody>${isiTabel}</tbody>
+              </table>
+            </div>
+          </div>
+          ${admin ? `
+          <div class="bg-white rounded-xl shadow-sm border ${riwayatData && !arsipAktif ? 'border-amber-300' : 'border-slate-200'} p-4">
+            <h3 class="font-bold text-slate-800">Simpan Arsip Daftar Kelas (Admin)</h3>
+            <p class="text-xs text-slate-600 mt-1">Data siswa dipakai bersama oleh semua semester dan akan berganti di tahun ajaran baru. Simpan arsip agar riwayat ${escape(labelSemester(semesterAktif()))} tetap tercatat dengan kelas dan nama siswa saat ini (${(db.siswa || []).length} siswa). Menyimpan lagi mengganti arsip semester ini.</p>
+            ${riwayatData && !arsipAktif ? '<p class="text-xs text-amber-800 mt-2">Semester yang sedang dibuka belum punya arsip daftar kelas.</p>' : ''}
+            <button onclick="simpanArsipSemesterAktif(this)" ${riwayatMemuat ? 'disabled' : ''} class="mt-3 px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold">Simpan Arsip ${escape(labelSemester(semesterAktif()))}</button>
+          </div>` : ''}
+        </div>`;
+    }
+
     function renderLeger(container) {
       const daftar = siapkanKelasWalas(container, 'leger');
       if (!daftar) return;
