@@ -45,3 +45,9 @@
 - CSS cetak: `.rapor-paket + .rapor-paket` selalu mulai di halaman baru. Sebelumnya pergantian siswa hanya terjadi karena nama halaman berganti; saat hanya sampul/identitas yang dicetak (nama halaman sama), sampul siswa berikutnya tertarik ke halaman identitas siswa sebelumnya. Cetak bawaan tidak berubah (teks PDF identik, 20/9/6 halaman).
 - Contoh render: VII A 2 siswa sampul+identitas = 4 halaman, VIII A bagian akhir saja = 3 halaman, IX B 2 siswa nilai saja = 2 halaman (`/tmp/out/a1-png/cetak-massal-*.png`).
 - Uji: `node tests/cetak-massal.mjs index.html` (23 cek).
+
+### Impor Foto Massal dari ZIP (port SMK handleImportFotoMassal)
+- SMP memakai pas foto 3x4 di halaman identitas kelas VII, jadi fitur ini dibawa. Tombol **Impor Foto Massal** (hanya kelas VII, di samping "Sampul, Biodata & Foto Siswa"): pilih banyak foto sekaligus atau satu file ZIP. Nama file = nama siswa (huruf besar/kecil, garis bawah, akhiran " (1)" diabaikan) atau NIS. Foto diperkecil ke 240x320 sebagai JPEG (mutu 0,85, latar putih) dan disimpan di browser seperti unggah satu per satu; ringkasan menyebut foto terpasang, file tidak cocok, gagal, dan siswa yang belum punya foto.
+- Beda dengan SMK: SMK memuat pustaka JSZip dari CDN (butuh internet); SMP membaca ZIP sendiri (`bacaGambarZip`, metode simpan/deflate lewat `DecompressionStream`), dengan JSZip sebagai cadangan bila kelak dimuat. ZIP64 dan entri terenkripsi tidak didukung (pesan meminta ekstrak dulu). Tambahan kecil: cocok juga lewat NIS. `compressImageDataUrl` mendapat parameter `mime` (bawaan tetap PNG untuk unggahan lain).
+- Cetakan tidak berubah (HTML identik).
+- Uji: `node tests/foto-massal.mjs index.html` (jsdom, 13 cek; pengecilan kanvas ditiru) dan bagian impor ZIP di `tests/cetak-chromium.mjs` (PNG asli 600x800 di ZIP → JPEG 240x320 lewat kanvas Chromium).
