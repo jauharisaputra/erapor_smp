@@ -23,3 +23,9 @@
 ### Catatan setelan cetak Chrome (port SMK PR #24)
 - Kotak catatan (no-print, di luar `#print-area`) di bawah tombol Cetak: kertas A4, halaman per lembar 1, margin Default, Skala Default (100) lewat Setelan lainnya; periksa Skala bila hasil cetak kecil (kasus SMK: Chrome mengingat skala 30%). Teks sama dengan SMK. Cetakan tidak berubah.
 - Uji: `node tests/catatan-setelan-cetak.mjs index.html`.
+
+### Identitas siswa di kaki setiap halaman (port SMK 17901e4 + PR #19)
+- Sebelumnya SMP hanya punya judul "Lanjutan Rapor · nama · kelas" di halaman bagian B; halaman lanjutan tabel nilai (mis. BK yang tergeser ke halaman 2) tanpa identitas.
+- `isiPratinjauRapor(siswaList, label)` membungkus tiap rapor dengan `.rapor-paket.rapor-paket-N` dan mengisi `<style id="aturan-halaman-rapor" media="print">` dengan halaman bernama per siswa: `@bottom-center` = "Nama | Kelas … | Semester … | TP …" (Times New Roman 9pt). Sampul dan identitas peserta didik kelas VII (`.rapor-tanpa-footer`) tanpa kaki halaman. Dipakai pratinjau satu siswa, Cetak Siswa Ini, dan Cetak Semua.
+- Kaki halaman berada di margin bawah 1,5 cm, jadi jumlah halaman tetap 20/9/6. HTML `#print-area` hanya berbeda pembungkus `.rapor-paket` dan kelas `rapor-tanpa-footer` (dibuktikan dengan membuka pembungkus lalu membandingkan: sama). Contoh: `/tmp/out/a1-png/footer-identitas-*.png`.
+- Uji: `node tests/footer-identitas.mjs index.html`.

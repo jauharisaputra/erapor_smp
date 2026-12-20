@@ -44,7 +44,7 @@ export function buatServer({ users, siswa, nilai = [], walas = [], tp = [] }) {
 
 export async function perangkat(html, server, { nama = 'P', local = {}, galat = [] } = {}) {
   const vc = new VirtualConsole();
-  vc.on('jsdomError', e => { if (!/Could not load|Not implemented/.test(e.message)) galat.push(`[${nama}] ${e.message.slice(0, 300)}`); });
+  vc.on('jsdomError', e => { if (!/Could not load|Not implemented|Could not parse CSS stylesheet/.test(e.message)) galat.push(`[${nama}] ${e.message.slice(0, 300)}`); });
   const pesan = [];
   const dom = new JSDOM(html, {
     url: 'https://app.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,

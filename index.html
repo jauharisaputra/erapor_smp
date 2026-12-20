@@ -102,8 +102,13 @@
         break-inside: auto;
       }
       @page { size: A4 portrait; margin: 1.5cm; }
+      #print-area > .rapor-paket {
+        margin: 0 !important;
+      }
     }
   </style>
+  <!-- Identitas siswa di kaki setiap halaman rapor (diisi isiPratinjauRapor) -->
+  <style id="aturan-halaman-rapor" media="print"></style>
 </head>
 <body class="bg-slate-100 text-slate-800 antialiased">
 
@@ -4188,7 +4193,7 @@
     function buildSampulKelas10Html(s) {
       const logoSrc = db.sekolah.logoSekolah || "";
       return `
-        <div class="rapor-sheet rapor-cover bg-white p-10 md:p-14 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black flex flex-col justify-between min-h-[1040px]" style="font-family: 'Times New Roman', serif;">
+        <div class="rapor-sheet rapor-cover rapor-tanpa-footer bg-white p-10 md:p-14 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black flex flex-col justify-between min-h-[1040px]" style="font-family: 'Times New Roman', serif;">
           <div class="text-center pt-4">
             <h1 class="text-xl font-bold uppercase tracking-wider leading-snug">LAPORAN HASIL BELAJAR</h1>
             <h2 class="text-lg font-bold uppercase tracking-wide mt-1">SEKOLAH MENENGAH PERTAMA (SMP)</h2>
@@ -4259,7 +4264,7 @@
         : `<div style="width:113px;height:151px;border:1px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10pt;padding:6px;position:relative;z-index:1;">Pas Foto<br>3 x 4</div>`;
 
       return `
-        <div class="rapor-sheet bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
+        <div class="rapor-sheet rapor-tanpa-footer bg-white p-8 md:p-12 rounded-xl shadow-md max-w-4xl mx-auto border border-slate-200 text-black" style="font-family: 'Times New Roman', serif;">
           <div class="text-center mb-5">
             <h2 class="text-base font-bold uppercase tracking-wide">IDENTITAS PESERTA DIDIK</h2>
           </div>
@@ -5326,7 +5331,55 @@
       if (!s || !bolehMenu('cetak-rapor') || !bolehKelasWalas(s.kelas)) return;
       const banner = document.getElementById('print-status-banner');
       if (banner) banner.classList.add('hidden');
-      document.getElementById('print-area').innerHTML = buildSingleRaporHtml(s, true);
+      isiPratinjauRapor([s]);
+    }
+
+    // Port e-Rapor SMK 17901e4 + PR #19. Setiap rapor siswa dibungkus .rapor-paket dengan halaman bernama sendiri,
+    // sehingga nama, kelas, semester, dan tahun pelajaran tercetak di kaki SETIAP halaman (juga halaman lanjutan
+    // bila tabel nilai melimpah). Kaki halaman ada di margin bawah (1,5 cm), jadi jumlah halaman tidak bertambah.
+    // Sampul dan identitas peserta didik (kelas VII) dipakai sampai lulus, jadi tanpa kaki halaman.
+    function isiPratinjauRapor(siswaList, tampilkanLabelPaket = false) {
+      const si = getSemesterInfo();
+      const aturanTanpaFooter = `
+          .rapor-paket .rapor-tanpa-footer { page: rapor-tanpa-footer; }
+          @page rapor-tanpa-footer {
+            @top-left { content: ""; }
+            @top-center { content: ""; }
+            @top-right { content: ""; }
+            @bottom-left { content: ""; }
+            @bottom-center { content: ""; }
+            @bottom-right { content: ""; }
+          }
+        `;
+      const aturan = document.getElementById('aturan-halaman-rapor');
+      if (aturan) aturan.textContent = aturanTanpaFooter + siswaList.map((s, idx) => {
+        const identitas = `${s.nama} | Kelas ${s.kelas} | Semester ${si.semester} | TP ${si.tahun}`.replace(/\s+/g, ' ');
+        return `
+          .rapor-paket-${idx} { page: rapor-siswa-${idx}; }
+          @page rapor-siswa-${idx} {
+            @top-left { content: ""; }
+            @top-center { content: ""; }
+            @top-right { content: ""; }
+            @bottom-left { content: ""; }
+            @bottom-right { content: ""; }
+            @bottom-center {
+              content: "${CSS.escape(identitas)}";
+              font: 9pt/1.2 "Times New Roman", serif;
+              text-align: center;
+            }
+          }
+        `;
+      }).join('');
+      document.getElementById('print-area').innerHTML = siswaList.map((s, idx) => `
+        <div class="rapor-paket rapor-paket-${idx} space-y-8">
+          ${tampilkanLabelPaket ? `
+          <div class="no-print max-w-4xl mx-auto mb-1 text-[11px] font-semibold text-slate-500 flex justify-between">
+            <span>Paket Rapor #${idx + 1} dari ${siswaList.length} — ${s.nama} (${nisTampil(s.nis)})${isKelasAwal(s.kelas) ? ' [Sampul + Biodata + Nilai]' : ''}</span>
+            <span>Kelas ${s.kelas}</span>
+          </div>` : ''}
+          ${buildSingleRaporHtml(s, true)}
+        </div>
+      `).join('');
     }
 
     function kembaliKePreviewSatuan() {
@@ -5349,14 +5402,7 @@
         alert("Tidak ada data siswa pada kelas yang dipilih.");
         return;
       }
-      const printArea = document.getElementById('print-area');
-      printArea.innerHTML = siswaList.map((s, idx) => `
-        <div class="no-print max-w-4xl mx-auto mb-1 text-[11px] font-semibold text-slate-500 flex justify-between">
-          <span>Paket Rapor #${idx + 1} dari ${siswaList.length} — ${s.nama} (${nisTampil(s.nis)})${isKelasAwal(s.kelas) ? ' [Sampul + Biodata + Nilai]' : ''}</span>
-          <span>Kelas ${s.kelas}</span>
-        </div>
-        ${buildSingleRaporHtml(s, true)}
-      `).join('');
+      isiPratinjauRapor(siswaList, true);
 
       const banner = document.getElementById('print-status-banner');
       const statusText = document.getElementById('print-status-text');
