@@ -28,3 +28,15 @@ Catatan pengembangan per fitur. Fitur yang diporting dari e-Rapor SMK menyebut p
 - Catatan wali kelas otomatis memakai minimal rentang sebagai KKM cadangan bila KKM guru mapel tidak ada.
 - Bila admin mematikan rentang setelah ada perbaikan, nilai di Sheets tetap nilai perbaikan sampai guru mengubah nilai komponennya.
 - Uji: `node tests/rentang-nilai-remedial.mjs index.html`.
+
+## Input Nilai Akhir Rapor Langsung
+
+- Diporting dari e-Rapor SMK (`bacaAngkaNilaiLangsung`, `pesanNilaiLangsung`, `simpanDrafNilaiLangsung`, `updateNilaiLangsung`/`updateNilaiAngka` SMK). Menu **Input Nilai** punya pilihan **Cara Input Nilai**: *Komponen & TP* (bawaan, sama seperti sebelumnya) atau *Nilai Akhir Langsung*.
+- Mode langsung: satu kolom **Nilai Akhir Rapor** (0–100, koma/titik desimal diterima) dan kolom deskripsi tersimpan. Tombol Atur KKM, Ketik/Ubah TP, Reset Kelas, panel pengaturan dan kolom komponen disembunyikan. KKM/komponen/TP tidak dipakai; ganti cara input tidak menghitung ulang nilai.
+- Nilai yang diketik menjadi draf nilai biasa (`drafNilai`, `catatDrafNilai`) di atas nilai tersimpan; mengosongkan atau mengetik nilai yang sama dengan yang tersimpan membuang draf. Tersimpan lewat **Simpan Nilai & Pengaturan** (`saveNilai` yang sudah ada). Pilihan cara input tersimpan di `pengaturanGuru[...].config.inputLangsung` — kolom ini hanya ditulis bila mode langsung dipakai, sehingga pengaturan guru yang tidak memakainya tetap sama persis.
+- Hormati mode lihat-saja SMP: akun lain (mis. wali kelas) melihat mode guru mapel, tetapi pilihan dan kolom nilai terkunci (`tolakJikaHanyaLihat`).
+- Rentang nilai (bila admin mengaturnya) memberi pesan "Perlu remedial/Perlu koreksi · Rentang a–b" di bawah kolom; rapor mencetak status itu.
+- Template Excel dan impor memakai kolom **Nilai Akhir**; sel kosong dilewati, isi bukan angka disebut di ringkasan.
+- **Beda dengan SMK**: SMK menyimpan nilai langsung di kolom draf terpisah (`nilaiLangsung`) dan menahan nilai di luar rentang sebagai draf saat Simpan. SMP memakai draf nilai biasa dan tetap menyimpan nilai di luar rentang (rapor mencetak "Perlu remedial/Perlu koreksi"), sama dengan perilaku remedial SMP.
+- Deskripsi capaian tidak disusun ulang di mode langsung (sama dengan SMK): rapor memakai deskripsi yang sudah tersimpan untuk siswa itu (kosong = "-").
+- Uji: `node tests/nilai-akhir-langsung.mjs index.html`.

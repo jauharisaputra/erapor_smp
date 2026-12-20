@@ -1874,6 +1874,8 @@
 
     // KKM dan jumlah TP wajib diisi guru sebelum nilai bisa diinput.
     function pengaturanBelumDiisi(cfg) {
+      // Input nilai akhir langsung tidak memakai KKM, komponen, dan TP.
+      if (cfg?.inputLangsung) return false;
       return !(Number(cfg?.kkm) >= 1 && Number(cfg?.jumlahTp) >= 1);
     }
 
@@ -1945,7 +1947,7 @@
     }
 
     function pengaturanValid(sumber, bawaan = pengaturanBawaan) {
-      return Object.fromEntries(Object.keys(pengaturanBawaan).map(k => {
+      const hasil = Object.fromEntries(Object.keys(pengaturanBawaan).map(k => {
         const nilai = sumber?.[k];
         if (typeof bawaan[k] === 'boolean') return [k, typeof nilai === 'boolean' ? nilai : bawaan[k]];
         if (!Number.isFinite(nilai)) return [k, bawaan[k]];
@@ -1953,6 +1955,9 @@
         if (k === 'jumlahFormatif') return [k, Math.max(0, Math.min(6, Math.trunc(nilai)))];
         return [k, Math.max(k === 'kkm' ? 1 : 0, Math.min(100, nilai))];
       }));
+      // Cara input Nilai Akhir Langsung hanya dicatat bila dipakai, agar pengaturan guru lain tetap sama persis.
+      if (sumber?.inputLangsung === true) hasil.inputLangsung = true;
+      return hasil;
     }
 
     function getPenilaianConfig(kelas, mapel) {
@@ -2072,7 +2077,7 @@
       const cfg = getPenilaianConfig(selectedKelas, selectedMapel);
       cfg.revisi = Math.max(Date.now(), (cfg.revisi || 0) + 1);
       delete cfg.belumDiatur;
-      if (field === 'useBobot' || field === 'pakaiSumatifAkhir') {
+      if (field === 'useBobot' || field === 'pakaiSumatifAkhir' || field === 'inputLangsung') {
         cfg[field] = !!rawValue;
       } else if (field === 'jumlahTp') {
         cfg.jumlahTp = Math.max(1, Math.min(8, parseInt(rawValue, 10) || 1));
@@ -2086,7 +2091,8 @@
         cfg[field] = Math.max(0, Math.min(100, Number(rawValue) || 0));
       }
       savePenilaianConfigLocal();
-      perbaruiPenilaianKelas(selectedKelas, selectedMapel, cfg, field !== 'kkm');
+      // Ganti cara input tidak menghitung ulang nilai yang sudah ada.
+      if (field !== 'inputLangsung') perbaruiPenilaianKelas(selectedKelas, selectedMapel, cfg, field !== 'kkm');
       renderInputNilai(document.getElementById('main-content'));
       lucide.createIcons();
     }
@@ -2780,6 +2786,123 @@
       return terapkanNilaiPerbaikan(data, nilaiAwal, batas);
     }
 
+
+    // ==================== INPUT NILAI AKHIR RAPOR LANGSUNG ====================
+    // Diporting dari e-Rapor SMK ("Cara Input Nilai: Nilai Akhir Langsung"). Guru yang sudah menghitung nilai
+    // akhir di luar aplikasi mengetik nilai rapor langsung, tanpa komponen dan TP. Pilihan ini bagian dari
+    // pengaturan penilaian guru (inputLangsung) sehingga ikut tersimpan bersama nilai dan terbaca di perangkat lain.
+    // Beda dengan SMK: nilai langsung disimpan sebagai draf nilai biasa (drafNilai), bukan kolom draf terpisah.
+    // Deskripsi capaian tidak disusun ulang: rapor memakai deskripsi yang sudah tersimpan untuk siswa itu.
+    function bacaAngkaNilaiLangsung(raw) {
+      const teks = String(raw ?? '').trim();
+      if (!teks) return null;
+      if (!/^\d+(?:[.,]\d+)?$/.test(teks)) return NaN;
+      const nilai = Number(teks.replace(',', '.'));
+      return nilai > 100 ? NaN : nilai || null;
+    }
+
+    function pesanNilaiLangsung(nilai, batas) {
+      if (Number.isNaN(nilai)) return 'Masukkan angka dari 0 hingga 100.';
+      const masalah = masalahBatasNilai(nilai, batas);
+      return masalah ? `${masalah} · Rentang ${batas.minimum}–${batas.maksimum}` : '';
+    }
+
+    function hapusDrafNilaiSiswa(siswa, mapel) {
+      const scope = getScopeKey(siswa.kelas, mapel);
+      if (!drafNilai[scope]?.[siswa.nis]) return false;
+      delete drafNilai[scope][siswa.nis];
+      if (!Object.keys(drafNilai[scope]).length) delete drafNilai[scope];
+      kembalikanNilaiTanpaDraf(siswa, mapel);
+      nilaiBelumDisimpan = Object.keys(drafNilai).length > 0;
+      simpanDrafLokal();
+      return true;
+    }
+
+    // nilai null (atau sama dengan nilai tersimpan) = kembali ke nilai yang tersimpan di Sheets.
+    // komponen (dari Gabungkan Nilai 2 Guru) ikut menggantikan nilai komponen bila ada.
+    function simpanDrafNilaiLangsung(siswa, mapel, nilai, komponen = null) {
+      const resmi = nilaiTanpaDraf(siswa)?.[mapel];
+      if (nilai === null || (!komponen && nilai === nilaiAkhirTerisi(resmi))) return hapusDrafNilaiSiswa(siswa, mapel);
+      const sekarang = siswa.nilaiMapel?.[mapel];
+      if (!komponen && sekarang && Number(sekarang.nilai) === nilai && sekarang.nilaiPerbaikan == null) return false;
+      const data = { ...(resmi || { tercapai: [], perluBimbingan: [], deskripsi: '' }), ...(komponen || {}), nilai };
+      delete data.nilaiAwal;
+      delete data.nilaiPerbaikan;
+      catatDrafNilai(siswa, mapel, data);
+      return true;
+    }
+
+    function updateNilaiLangsung(input) {
+      if (!currentUser || currentTab !== 'input-nilai' || tolakJikaHanyaLihat()) return;
+      const mapel = selectedMapel || SEMUA_MAPEL[0];
+      const s = getFilteredSiswa().find(x => String(x.nis) === input.dataset.nis);
+      if (!s || !getPenilaianConfig(selectedKelas, mapel).inputLangsung) return;
+      const nilai = bacaAngkaNilaiLangsung(input.value);
+      if (!Number.isNaN(nilai)) simpanDrafNilaiLangsung(s, mapel, nilai);
+      const pesan = pesanNilaiLangsung(nilai, batasNilaiMapel(s.kelas, mapel));
+      input.setAttribute('aria-invalid', String(!!pesan));
+      const status = input.parentElement.querySelector('[data-status-nilai-langsung]');
+      if (status) status.textContent = pesan;
+    }
+
+    function barisNilaiLangsung(s, idx, mapelAktif) {
+      const sumber = s.nilaiMapel?.[mapelAktif] || {};
+      const nilai = nilaiAkhirTerisi(sumber);
+      const pesan = pesanNilaiLangsung(nilai, batasNilaiMapel(s.kelas, mapelAktif));
+      const deskripsi = deskripsiRapor(s, mapelAktif, sumber);
+      return `
+          <tr class="border-b hover:bg-slate-50/80 align-top">
+            <td class="p-3 text-center font-medium">${idx + 1}</td>
+            <td class="p-3">
+              <p class="font-bold text-slate-800">${escHtml(s.nama)}</p>
+              <p class="text-xs text-slate-500">NIS: ${escHtml(nisTampil(s.nis))} | ${escHtml(s.kelas)}</p>
+            </td>
+            <td class="p-3">
+              <input type="text" inputmode="decimal" autocomplete="off" value="${nilai ?? ''}"
+                aria-label="Nilai akhir rapor ${escHtml(s.nama)}" data-nis="${escHtml(s.nis)}" aria-invalid="${!!pesan}"
+                oninput="updateNilaiLangsung(this)" class="w-28 rounded border px-2 py-1.5 text-center font-semibold">
+              <p data-status-nilai-langsung class="mt-1 text-xs text-amber-800" aria-live="polite">${pesan}</p>
+            </td>
+            <td class="p-3 min-w-[240px]">
+              <div class="p-2.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-700 leading-relaxed">${deskripsi ? escHtml(deskripsi) : '-'}</div>
+            </td>
+          </tr>`;
+    }
+
+    // Impor Excel untuk cara input Nilai Akhir Langsung: kolom NIS + Nilai Akhir. Hasilnya draf; simpan lewat tombol Simpan.
+    function imporNilaiLangsungExcel(data, headerMap, mapelAktif) {
+      const normH = v => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const kolNa = headerMap["nilaiakhir"] || headerMap["nilaiakhirrapor"] || headerMap["nilairapor"] || headerMap["na"];
+      if (!kolNa) throw new Error('Kolom "Nilai Akhir" tidak ditemukan. Gunakan template dari tombol Unduh Template Excel.');
+      const normNis = v => String(v ?? "").trim().replace(/^'+/, "").replace(/\.0+$/, "");
+      const siswaKelas = new Map(getFilteredSiswa().map(s => [normNis(s.nis), s]));
+      const semuaNis = new Set(db.siswa.map(s => normNis(s.nis)));
+      const kolMapel = headerMap["matapelajaran"] || headerMap["mapel"];
+      let updated = 0, sama = 0, mapelBeda = 0;
+      const tdkDitemukan = [], kelasLain = [], contohInvalid = [];
+      data.forEach(row => {
+        const nis = normNis(row[headerMap["nis"]]);
+        if (!nis) return;
+        const s = siswaKelas.get(nis);
+        if (!s) { (semuaNis.has(nis) ? kelasLain : tdkDitemukan).push(nis); return; }
+        if (kolMapel && String(row[kolMapel] || "").trim() && normH(row[kolMapel]) !== normH(mapelAktif)) { mapelBeda++; return; }
+        const nilai = bacaAngkaNilaiLangsung(row[kolNa]);
+        if (nilai === null) return;
+        if (Number.isNaN(nilai)) { if (contohInvalid.length < 5) contohInvalid.push(`${s.nama}: "${row[kolNa]}"`); return; }
+        if (simpanDrafNilaiLangsung(s, mapelAktif, nilai)) updated++; else sama++;
+      });
+      navigate('input-nilai');
+      lucide.createIcons();
+      const baris = [`Impor nilai akhir selesai (${mapelAktif} – ${selectedKelas}).`, `Siswa diperbarui: ${updated}`];
+      if (sama) baris.push(`Nilai sama dengan yang sudah ada: ${sama}`);
+      if (tdkDitemukan.length) baris.push(`NIS tidak ada di data siswa: ${tdkDitemukan.length} (${tdkDitemukan.slice(0, 5).join(", ")}${tdkDitemukan.length > 5 ? ", ..." : ""})`);
+      if (kelasLain.length) baris.push(`NIS milik kelas lain, dilewati: ${kelasLain.length}. Pilih kelas tersebut lalu impor ulang.`);
+      if (mapelBeda) baris.push(`Baris dengan mata pelajaran berbeda dari "${mapelAktif}", dilewati: ${mapelBeda}`);
+      if (contohInvalid.length) baris.push(`Nilai tidak valid (bukan angka 0–100), dilewati:\n  ${contohInvalid.join("\n  ")}`);
+      alert(baris.join("\n"));
+      if (updated > 0 && confirm("Nilai hasil impor baru ada di layar dan belum tersimpan.\nSimpan sekarang ke Google Sheets?")) simpanNilaiKeServer();
+    }
+
     let showKonfigPenilaian = true;
 
     function toggleKonfigPenilaian() {
@@ -2806,7 +2929,8 @@
       // Pengajar aktif mengikuti mapel yang dipilih: guru mapel yang menyimpan nilai kelas+mapel ini.
       const pengajarAktif = namaPengatur;
       const belumDiatur = !guruLain && pengaturanBelumDiisi(cfg);
-      const tampilKonfig = showKonfigPenilaian || belumDiatur;
+      const langsung = !!cfg.inputLangsung;
+      const tampilKonfig = (showKonfigPenilaian || belumDiatur) && !langsung;
       const batas = batasNilaiMapel(selectedKelas, mapelAktif);
 
       const kelasOptions = daftarKelas.map(k => `<option value="${k}" ${k === selectedKelas ? 'selected' : ''}>${k}</option>`).join('');
@@ -2825,7 +2949,7 @@
         </div>
       `).join('');
 
-      let rows = belumDiatur ? '' : siswaList.map((s, idx) => {
+      let rows = belumDiatur ? '' : langsung ? siswaList.map((s, idx) => barisNilaiLangsung(s, idx, mapelAktif)).join('') : siswaList.map((s, idx) => {
         const sumber = s.nilaiMapel?.[mapelAktif] || {};
         // Normalisasi salinan agar membuka layar dengan bobot lokal tidak menulis ulang nilai dan deskripsi rapor.
         const dataNilai = salinKomponenNilai(sumber, cfg);
@@ -2976,6 +3100,13 @@
                     ${mapelOptions}
                   </select>
                 </div>
+                <div>
+                  <label for="cara-input-nilai" class="block text-[11px] font-bold text-slate-500 uppercase">Cara Input Nilai</label>
+                  <select id="cara-input-nilai" ${guruLain ? 'disabled' : ''} onchange="updatePenilaianConfigField('inputLangsung', this.value === 'langsung')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+                    <option value="komponen" ${!langsung ? 'selected' : ''}>Komponen &amp; TP</option>
+                    <option value="langsung" ${langsung ? 'selected' : ''}>Nilai Akhir Langsung</option>
+                  </select>
+                </div>
                 <div class="text-xs bg-white border border-slate-200 px-3 py-1.5 rounded-lg">
                   <span class="text-[10px] font-bold uppercase text-slate-400 block">Pengajar Aktif</span>
                   <span class="font-semibold text-blue-900">${pengajarAktif}</span>
@@ -2984,21 +3115,21 @@
               </div>
               <div class="flex flex-wrap gap-2">
                 ${currentUser?.role === 'admin' ? `<button onclick="toggleAturBatasNilai()" class="px-3 py-2 ${tampilAturBatasNilai ? 'bg-sky-700 text-white' : 'bg-sky-50 text-sky-800 border border-sky-200'} rounded-lg text-xs font-semibold" title="Atur rentang nilai akhir rapor (minimal–maksimal) untuk semua guru">Rentang Nilai</button>` : ''}
-                <button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${tampilKonfig ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                ${langsung ? '' : `<button onclick="toggleKonfigPenilaian()" class="px-3.5 py-2 ${tampilKonfig ? 'bg-indigo-700 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="sliders" class="w-4 h-4"></i> Atur KKM, Bobot % &amp; Jumlah TP
-                </button>
+                </button>`}
                 ${guruLain ? `
                 <button onclick="ambilAlihPenilaianAktif()" class="px-3.5 py-2 bg-white border border-amber-400 text-amber-800 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <i data-lucide="pencil" class="w-4 h-4"></i> Ubah sebagai guru mapel
                 </button>
                 <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 ` : `
-                <button onclick="openModalTP()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-bold flex items-center gap-1.5 shadow-md ring-2 ring-amber-300">
+                ${langsung ? '' : `<button onclick="openModalTP()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-bold flex items-center gap-1.5 shadow-md ring-2 ring-amber-300">
                   <i data-lucide="pencil" class="w-4 h-4"></i> Ketik / Ubah TP${belumDiatur && !cfg.jumlahTp ? '' : ` (${tpAktif.length} TP)`}
                 </button>
                 <button onclick="resetNilaiKelasMapel()" class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                   <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Reset Kelas
-                </button>
+                </button>`}
                 <button onclick="unduhNilaiAkhirMapel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold" title="Unduh nilai akhir yang sedang tampil untuk kelas dan mapel ini">Unduh Nilai Akhir</button>
                 <button onclick="simpanNilaiKeServer()" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="save" class="w-4 h-4"></i> Simpan Nilai &amp; Pengaturan
@@ -3015,7 +3146,7 @@
             <div class="mx-4 mb-4 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
               <div class="min-w-[220px]">
                 <p class="text-xs font-bold text-emerald-900">Impor Nilai melalui Excel</p>
-                <p class="text-[11px] text-emerald-800">Unduh template sesuai kelas, mapel, jumlah formatif dan TP aktif. Isi nilai lalu unggah kembali.</p>
+                <p class="text-[11px] text-emerald-800">${langsung ? 'Unduh template, isi kolom Nilai Akhir (sel kosong dilewati), lalu unggah kembali.' : 'Unduh template sesuai kelas, mapel, jumlah formatif dan TP aktif. Isi nilai lalu unggah kembali.'}</p>
               </div>
               <div class="flex flex-wrap gap-2">
                 <button onclick="downloadTemplateNilaiExcel()" class="px-3 py-2 bg-white border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold"><i data-lucide="file-down" class="w-3.5 h-3.5 inline"></i> Unduh Template Excel</button>
@@ -3026,6 +3157,9 @@
             `}
 
             ${htmlAturBatasNilai()}
+            ${langsung ? `
+            <p id="info-nilai-langsung" class="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">Cara input <b>Nilai Akhir Langsung</b>: ketik nilai akhir rapor yang sudah dihitung (0–100). KKM, komponen, dan TP tidak dipakai; deskripsi capaian di rapor memakai deskripsi yang sudah tersimpan. Nilai baru tersimpan ke Google Sheets setelah menekan <b>Simpan Nilai &amp; Pengaturan</b>.</p>
+            ` : ''}
             ${batas && !belumDiatur ? `
             <p id="info-batas-nilai" class="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">Rentang nilai akhir rapor: <b>${batas.minimum}–${batas.maksimum}</b>. Nilai di bawah ${batas.minimum} perlu remedial dan di atas ${batas.maksimum} perlu dikoreksi; isi nilai perbaikan agar rapor tidak tercetak "Perlu remedial"/"Perlu koreksi".</p>
             ` : ''}
@@ -3140,9 +3274,10 @@
                 <tr>
                   <th class="p-3 text-center w-12">No</th>
                   <th class="p-3">Nama Peserta Didik</th>
-                  <th class="p-3">Pengisian Nilai per TP &amp; Asesmen (KKM: ${cfg.kkm})</th>
+                  ${langsung ? `<th class="p-3">Nilai Akhir Rapor</th>
+                  <th class="p-3">Deskripsi Capaian (tersimpan)</th>` : `<th class="p-3">Pengisian Nilai per TP &amp; Asesmen (KKM: ${cfg.kkm})</th>
                   <th class="p-3">Ketercapaian TP (Otomatis ≥ ${cfg.kkm})</th>
-                  <th class="p-3">Deskripsi Capaian Kompetensi (Otomatis)</th>
+                  <th class="p-3">Deskripsi Capaian Kompetensi (Otomatis)</th>`}
                 </tr>
               </thead>
               <tbody>${rows}</tbody>
@@ -3156,6 +3291,7 @@
 
     function getNilaiExcelColumns(cfg) {
       const cols = ["NIS", "Nama Siswa", "Kelas", "Mata Pelajaran"];
+      if (cfg.inputLangsung) return [...cols, "Nilai Akhir"];
       for (let i = 0; i < cfg.jumlahFormatif; i++) cols.push(`Formatif ${i + 1}`);
       for (let i = 0; i < cfg.jumlahTp; i++) cols.push(`Sumatif TP${i + 1}`);
       if (cfg.pakaiSumatifAkhir) cols.push("Sumatif Akhir");
@@ -3170,6 +3306,7 @@
       const cols = getNilaiExcelColumns(cfg);
       const rows = getFilteredSiswa().map(s => {
         ensureSiswaDefaults(s);
+        if (cfg.inputLangsung) return [String(s.nis), s.nama, s.kelas, mapel, nilaiAkhirTerisi(s.nilaiMapel[mapel]) ?? ""];
         const d = ensureKomponenNilai(s.nilaiMapel[mapel] || {}, cfg);
         const row = [String(s.nis), s.nama, s.kelas, mapel];
         for (let i = 0; i < cfg.jumlahFormatif; i++) row.push(Number(d.formatif[i] || 0));
@@ -3184,9 +3321,9 @@
       XLSX.utils.book_append_sheet(wb, ws, "Template Nilai");
       const info = XLSX.utils.aoa_to_sheet([
         ["PETUNJUK PENGISIAN TEMPLATE NILAI"],
-        ["Kelas", selectedKelas], ["Mata Pelajaran", mapel], ["KKM", cfg.kkm],
+        ["Kelas", selectedKelas], ["Mata Pelajaran", mapel], ...(cfg.inputLangsung ? [["Cara Input", "Nilai Akhir Langsung"]] : [["KKM", cfg.kkm]]),
         ["1. Jangan mengubah kolom NIS, Nama Siswa, Kelas, dan Mata Pelajaran."],
-        ["2. Isi nilai angka 0–100 pada kolom Formatif, Sumatif TP, dan Sumatif Akhir (jika tersedia)."],
+        [cfg.inputLangsung ? "2. Isi nilai akhir rapor yang sudah dihitung (angka 0–100) pada kolom Nilai Akhir." : "2. Isi nilai angka 0–100 pada kolom Formatif, Sumatif TP, dan Sumatif Akhir (jika tersedia)."],
         ["3. Baris siswa dicocokkan berdasarkan NIS. Jangan menghapus atau menggandakan NIS."],
         ["4. Kolom nilai yang dikosongkan tidak akan mengubah nilai yang sudah tersimpan."],
         ["5. Simpan sebagai .xlsx, lalu unggah melalui menu Impor Nilai."],
@@ -3224,6 +3361,7 @@
           const cfg = getPenilaianConfig(selectedKelas, mapelAktif);
           const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
 
+          if (cfg.inputLangsung) { imporNilaiLangsungExcel(data, headerMap, mapelAktif); return; }
           // Kolom nilai yang dikenali
           const kolF = [], kolS = [];
           for (let i = 1; i <= cfg.jumlahFormatif; i++) kolF.push(cari("formatif" + i, "f" + i));
@@ -3381,7 +3519,7 @@
       const kunciGuru = pengguna.idPenilaian ? `${pengguna.idPenilaian}/${periodePenilaian()}` : null;
       const pengaturan = {
         revisi, disimpanPada: Date.now(),
-        config: Object.fromEntries(Object.keys(pengaturanBawaan).map(k => [k, cfg[k]]))
+        config: { ...Object.fromEntries(Object.keys(pengaturanBawaan).map(k => [k, cfg[k]])), ...(cfg.inputLangsung ? { inputLangsung: true } : {}) }
       };
       const siswaList = getFilteredSiswa();
       const snapshot = siswaList.map(s => {

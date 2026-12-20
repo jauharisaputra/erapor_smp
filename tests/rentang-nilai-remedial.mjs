@@ -138,6 +138,7 @@ let itemsTersimpan;
   const k1 = it1 && JSON.parse(it1.komponen_json), k3 = it3 && JSON.parse(it3.komponen_json);
   check(it1 && it1.nilai_akhir === 72 && k1.nilaiAwal === 60 && k1.nilaiPerbaikan === 72, 'saveNilai: nilai_akhir 72, komponen_json menyimpan nilai awal & perbaikan');
   check(it3 && it3.nilai_akhir === 80 && !('nilaiAwal' in k3) && !('nilaiPerbaikan' in k3), 'saveNilai: siswa tanpa perbaikan tidak mendapat kolom baru');
+  check(k3 && !('inputLangsung' in Object.values(k3.pengaturanGuru)[0].config), 'saveNilai: pengaturan guru mode komponen tanpa kolom inputLangsung (sama seperti sebelumnya)');
   // Mengubah nilai komponen menghapus perbaikan lama.
   ev(`updateKomponenAsesmen('7001', 's', 0, 62)`);
   const d2 = ev(`JSON.stringify(db.siswa.find(s => s.nis === '7001').nilaiMapel['Matematika'])`);
