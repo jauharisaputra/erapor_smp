@@ -51,3 +51,6 @@
 - Beda dengan SMK: SMK memuat pustaka JSZip dari CDN (butuh internet); SMP membaca ZIP sendiri (`bacaGambarZip`, metode simpan/deflate lewat `DecompressionStream`), dengan JSZip sebagai cadangan bila kelak dimuat. ZIP64 dan entri terenkripsi tidak didukung (pesan meminta ekstrak dulu). Tambahan kecil: cocok juga lewat NIS. `compressImageDataUrl` mendapat parameter `mime` (bawaan tetap PNG untuk unggahan lain).
 - Cetakan tidak berubah (HTML identik).
 - Uji: `node tests/foto-massal.mjs index.html` (jsdom, 13 cek; pengecilan kanvas ditiru) dan bagian impor ZIP di `tests/cetak-chromium.mjs` (PNG asli 600x800 di ZIP → JPEG 240x320 lewat kanvas Chromium).
+
+### Uji Chromium menu Cetak Rapor
+- `CHROMIUM=/tmp/chromium PLAYWRIGHT=/tmp/tools/node_modules/playwright-core/index.mjs node tests/cetak-chromium.mjs index.html`: login lewat formulir (Apps Script tiruan) sebagai admin, wali kelas, dan guru mapel; membuka Tanda Tangan Digital, Biodata, Cetak Massal (Pratinjau Terpilih), saklar Logo latar (tersimpan lalu dipakai akun lain), Muat Ulang Nilai, dan Impor Foto Massal dari ZIP. Tidak boleh ada pageerror (19 cek).
