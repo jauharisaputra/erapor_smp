@@ -2143,6 +2143,15 @@
       return nilai;
     }
 
+    // Port e-Rapor SMK PR #7. Cetak rapor dan leger memakai nilai akhir yang tersimpan di Google Sheets (hasil Simpan Nilai
+    // guru), bukan draf yang belum disimpan di browser perangkat ini. Dengan begitu rapor sama di semua laptop dan sama
+    // dengan NA yang disimpan guru. Tanpa Google Sheets (mode lokal) nilai di browser (termasuk draf) tetap dipakai.
+    function nilaiRaporSiswa(siswa, mapel) {
+      const awal = GAS_WEB_APP_URL ? nilaiSebelumDraf.get(siswa) : null;
+      if (awal?.has(mapel)) return awal.get(mapel);
+      return siswa.nilaiMapel?.[mapel];
+    }
+
     function pakaiDrafNilai(siswa, mapel, data) {
       if (!nilaiSebelumDraf.has(siswa)) nilaiSebelumDraf.set(siswa, new Map());
       const awal = nilaiSebelumDraf.get(siswa);
@@ -2701,7 +2710,8 @@
 
     function deskripsiRapor(siswa, mapel, data) {
       const tersimpan = data?.deskripsi || "";
-      if (nilaiSebelumDraf.get(siswa)?.has(mapel)) return tersimpan;
+      // Draf di layar input: deskripsinya sudah disusun saat diketik. Nilai tersimpan (cetak) disusun seperti biasa.
+      if (nilaiSebelumDraf.get(siswa)?.has(mapel) && data === siswa.nilaiMapel?.[mapel]) return tersimpan;
       const tercapai = Array.isArray(data?.tercapai) ? data.tercapai : [];
       const bimbingan = Array.isArray(data?.perluBimbingan) ? data.perluBimbingan : [];
       const kode = [...tercapai, ...bimbingan];
@@ -4306,7 +4316,7 @@
       const st = getStrukturKurikulumSmp(s.kelas);
       const daftar = [...st.wajib, ...st.pilihan, ...st.muatanLokal];
       let total = 0, jml = 0;
-      daftar.forEach(m => { const n = nilaiAkhirTerisi(s.nilaiMapel?.[m]); if (n !== null) { total += n; jml++; } });
+      daftar.forEach(m => { const n = nilaiAkhirTerisi(nilaiRaporSiswa(s, m)); if (n !== null) { total += n; jml++; } });
       return { total, jml, rata: jml ? total / jml : 0 };
     }
     function hitungPeringkatKelas(s) {
@@ -4324,7 +4334,7 @@
       siswa.forEach(x => ensureSiswaDefaults(x));
       const st = getStrukturKurikulumSmp(kelas);
       const semua = [...st.wajib, ...st.pilihan, ...st.muatanLokal, ...st.layanan];
-      const nilaiNum = (x, m) => nilaiAkhirTerisi(x.nilaiMapel?.[m]);
+      const nilaiNum = (x, m) => nilaiAkhirTerisi(nilaiRaporSiswa(x, m));
       // hanya kolom mapel yang sudah ada nilainya di kelas ini
       const mapel = semua.filter(m => siswa.some(x => nilaiNum(x, m) !== null));
       const baris = siswa.map(x => {
@@ -4528,12 +4538,12 @@
           || isValidEnteredScore(data.sumatifAkhir);
       };
       const mapelTerisi = {
-        wajib: struktur.wajib.filter(m => isNilaiMapelTerisi(s.nilaiMapel[m])),
-        pilihan: [...struktur.pilihan, ...struktur.muatanLokal].filter(m => isNilaiMapelTerisi(s.nilaiMapel[m])),
-        layanan: struktur.layanan.filter(m => isNilaiMapelTerisi(s.nilaiMapel[m]))
+        wajib: struktur.wajib.filter(m => isNilaiMapelTerisi(nilaiRaporSiswa(s, m))),
+        pilihan: [...struktur.pilihan, ...struktur.muatanLokal].filter(m => isNilaiMapelTerisi(nilaiRaporSiswa(s, m))),
+        layanan: struktur.layanan.filter(m => isNilaiMapelTerisi(nilaiRaporSiswa(s, m)))
       };
       const renderRows = (list, startNo) => list.map((mapel, i) => {
-        const data = s.nilaiMapel[mapel];
+        const data = nilaiRaporSiswa(s, mapel);
         return `
           <tr>
             <td class="border border-black px-2 py-1.5 text-center">${startNo + i}</td>
@@ -4804,6 +4814,11 @@
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              ${GAS_WEB_APP_URL ? `
+                <button type="button" onclick="muatUlangNilaiCetak(this)" class="px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i> Muat Ulang Nilai
+                </button>
+              ` : ''}
               ${isK10 ? `
                 <button onclick="toggleBiodataK10Panel()" class="px-3.5 py-2.5 ${showBiodataK10Panel ? 'bg-indigo-700 text-white' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300'} rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="id-card" class="w-4 h-4"></i> Sampul, Biodata &amp; Foto Siswa Kls 10
@@ -4820,6 +4835,8 @@
               </button>
             </div>
           </div>
+
+          ${GAS_WEB_APP_URL ? `<p class="mt-3 text-xs text-slate-600" data-sumber-nilai-rapor>Nilai akhir di rapor diambil dari nilai yang sudah disimpan guru ke Google Sheets${syncTerakhirMs ? `, dimuat ${escHtml(new Date(syncTerakhirMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))} WIB` : ''}; draf yang belum disimpan tidak ikut tercetak. Jika guru baru saja menekan Simpan Nilai, tekan Muat Ulang Nilai sebelum mencetak.</p>` : ''}
 
           ${isK10 ? `
           <div class="mt-3 px-3 py-2 bg-indigo-50/80 border border-indigo-200 rounded-lg text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
@@ -5092,6 +5109,16 @@
         initSignPad('pad-walas');
       }
       if (siswaList.length > 0) updatePreviewRapor(siswaList[0].nis);
+    }
+
+    async function muatUlangNilaiCetak(tombol) {
+      if (!currentUser || currentTab !== 'cetak-rapor') return;
+      if (tombol) tombol.disabled = true;
+      const berhasil = await syncFromGoogleSheets();
+      if (tombol) tombol.disabled = false;
+      if (currentTab !== 'cetak-rapor' || !currentUser) return;
+      navigate('cetak-rapor');
+      if (!berhasil) alert('Nilai belum berhasil dimuat ulang dari Google Sheets.');
     }
 
     function onChangeSelectSiswaRapor(nis) {
