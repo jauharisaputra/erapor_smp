@@ -3854,7 +3854,7 @@
           <div class="p-4 bg-slate-50 border-b flex flex-wrap justify-between items-center gap-3">
             <div class="flex items-center gap-3">
               <label class="text-xs font-bold uppercase text-slate-500">Pilih Kelas:</label>
-              <select onchange="selectedKelas = this.value; pesanCatatanOtomatis = null; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
+              <select onchange="selectedKelas = this.value; pesanCatatanOtomatis = null; pesanImporAbsensi = null; navigate('walas-input')" class="px-3 py-1.5 border rounded-lg text-sm bg-white font-medium">
                 ${kelasOptions}
               </select>
             </div>
@@ -3865,6 +3865,10 @@
               <button onclick="resetWalasKelas()" class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="trash-2" class="w-4 h-4"></i> Reset Semua Data Walas
               </button>
+              <button onclick="document.getElementById('absensi-file-input').click()" class="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Isi Sakit/Izin/Alpa dari file Excel atau CSV (kolom: nis, nama, sakit, izin, alpa)">
+                <i data-lucide="file-up" class="w-4 h-4"></i> Impor Absensi (Excel/CSV)
+              </button>
+              <input type="file" id="absensi-file-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleImportAbsensi(event)">
               <button onclick="bukaCatatanOtomatis()" class="px-3.5 py-2 bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Isi catatan wali kelas seluruh siswa kelas ini dari nilai, kehadiran, dan ekstrakurikuler">
                 <i data-lucide="sparkles" class="w-4 h-4"></i> Buat Catatan Otomatis
               </button>
@@ -3873,6 +3877,11 @@
               </button>
             </div>
           </div>
+          ${pesanImporAbsensi && pesanImporAbsensi.kelas === selectedKelas ? `
+          <div id="info-impor-absensi" class="mx-4 mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+            Absensi dari file masuk untuk <b>${pesanImporAbsensi.jumlah} siswa</b>${pesanImporAbsensi.dilewati ? `, ${pesanImporAbsensi.dilewati} nama di file dilewati` : ''}.
+            Data ini <b>belum tersimpan</b>. Periksa kolom Ketidakhadiran, lalu tekan <b>Simpan Data Wali Kelas</b>.
+          </div>` : ''}
           ${pesanCatatanOtomatis && pesanCatatanOtomatis.kelas === selectedKelas ? `
           <div id="info-catatan-otomatis" class="mx-4 mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
             Catatan otomatis dibuat untuk <b>${pesanCatatanOtomatis.dibuat} siswa</b>${pesanCatatanOtomatis.dilewati ? `, ${pesanCatatanOtomatis.dilewati} catatan yang sudah ditulis tidak diubah` : ''}.
@@ -4369,6 +4378,73 @@
       lucide.createIcons();
     }
 
+    // ==================== IMPOR ABSENSI (Excel/CSV) ====================
+    // Diporting dari e-Rapor SMK. Kolom yang dikenali (huruf besar/kecil bebas): nis (opsional), nama,
+    // sakit (S), izin (I), alpa/alfa/alpha/tanpa keterangan (A). Pencocokan siswa: NIS lebih dulu, bila kosong
+    // atau tidak ada baru memakai nama yang sama persis. Beda dengan SMK: hasil impor hanya mengisi kolom
+    // ketidakhadiran di layar; baru tersimpan ke Google Sheets setelah wali kelas menekan Simpan Data Wali Kelas.
+    let pesanImporAbsensi = null;
+    function handleImportAbsensi(event) {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      if (currentTab !== 'walas-input' || !bolehKelasWalas(selectedKelas)) return;
+      if (typeof XLSX === "undefined") { alert("Library Excel belum termuat. Periksa koneksi internet lalu muat ulang aplikasi."); return; }
+      const kelas = selectedKelas;
+      const norm = v => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+      const normNama = v => norm(v).toUpperCase();
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          if (currentTab !== 'walas-input' || selectedKelas !== kelas) return;
+          const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+          let hi = -1, col = {};
+          for (let r = 0; r < Math.min(rows.length, 15); r++) {
+            const h = rows[r].map(c => norm(c).toLowerCase());
+            const find = (...names) => h.findIndex(x => names.includes(x));
+            const iNama = find("nama", "nama siswa", "nama peserta didik"), iS = find("sakit", "s"), iI = find("izin", "i"),
+              iA = find("alpa", "alfa", "alpha", "a", "tanpa keterangan");
+            if (iNama >= 0 && iS >= 0 && iI >= 0 && iA >= 0) { hi = r; col = { nis: find("nis"), nama: iNama, s: iS, i: iI, a: iA }; break; }
+          }
+          if (hi < 0) { alert("Kolom tidak dikenali. File harus punya header: nis (opsional), nama, sakit, izin, alpa."); return; }
+
+          const siswaList = getFilteredSiswa();
+          const cocok = [], tidakCocok = [], dipakai = new Set();
+          for (let r = hi + 1; r < rows.length; r++) {
+            const row = rows[r];
+            const nama = norm(row[col.nama]);
+            if (!nama) continue;
+            const nis = col.nis >= 0 ? norm(row[col.nis]).replace(/^'+/, "").replace(/\.0+$/, "") : "";
+            let s = nis ? (siswaList.find(x => String(x.nis) === nis) ||
+              (siswaList.filter(x => nisTampil(x.nis) === nis).length === 1 ? siswaList.find(x => nisTampil(x.nis) === nis) : null)) : null;
+            if (!s) {
+              const samaNama = siswaList.filter(x => normNama(x.nama) === normNama(nama));
+              s = samaNama.length === 1 ? samaNama[0] : null;
+            }
+            if (!s || dipakai.has(s.nis)) { tidakCocok.push(nama); continue; }
+            dipakai.add(s.nis);
+            cocok.push({ s, sakit: angkaAbsensi(row[col.s]), izin: angkaAbsensi(row[col.i]), alpa: angkaAbsensi(row[col.a]) });
+          }
+          if (!cocok.length) { alert(`Tidak ada siswa yang cocok dengan kelas ${kelas}. Pastikan kelas yang dipilih sudah benar.`); return; }
+          const tanpa = siswaList.filter(x => !dipakai.has(x.nis)).map(x => x.nama);
+          let pesan = `Impor absensi untuk kelas ${kelas}:\n\n• ${cocok.length} siswa akan diperbarui (Sakit/Izin/Alpa diganti sesuai file)`;
+          if (tidakCocok.length) pesan += `\n• ${tidakCocok.length} nama di file TIDAK cocok dan dilewati: ${tidakCocok.join(", ")}`;
+          if (tanpa.length) pesan += `\n• ${tanpa.length} siswa kelas ini tidak ada di file, datanya tidak diubah: ${tanpa.join(", ")}`;
+          pesan += `\n\nLanjutkan? Hasil impor masuk ke kolom ketidakhadiran dan baru tersimpan ke Google Sheets setelah Anda menekan Simpan Data Wali Kelas.`;
+          if (!confirm(pesan)) return;
+          cocok.forEach(c => { c.s.absensi = { sakit: c.sakit, izin: c.izin, alpa: c.alpa }; });
+          pesanImporAbsensi = { kelas, jumlah: cocok.length, dilewati: tidakCocok.length };
+          renderWalasInput(document.getElementById('main-content'));
+          if (window.lucide && typeof lucide.createIcons === "function") lucide.createIcons();
+        } catch (err) {
+          alert("Gagal membaca file absensi: " + err.message);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
     function resetWalasKelas() {
       const siswaList = getFilteredSiswa();
       if (!siswaList.length) return;
@@ -4415,6 +4491,7 @@
         if (res && String(res.status || '').toLowerCase() !== 'error') {
           siswaList.forEach(s => nisCatatanOtomatis.delete(String(s.nis)));
           if (pesanCatatanOtomatis?.kelas === selectedKelas) pesanCatatanOtomatis = null;
+          if (pesanImporAbsensi?.kelas === selectedKelas) pesanImporAbsensi = null;
         }
         if (currentTab === 'walas-input') {
           renderWalasInput(document.getElementById('main-content'));
