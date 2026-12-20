@@ -1699,6 +1699,7 @@
         { id: 'walas-input', label: 'Absensi, Ekskul & Kenaikan', icon: 'clipboard-check', roles: ['walas', 'admin'] },
         { id: 'leger', label: 'Leger Nilai & Peringkat', icon: 'table-2', roles: ['walas', 'admin'] },
         { id: 'progres-rapor', label: 'Progres Pengisian Rapor', icon: 'bar-chart-3', roles: ['walas', 'admin'] },
+        { id: 'nilai-belum-diisi', label: 'Nilai Belum Diisi & Pengingat', icon: 'bell-ring', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
         { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
@@ -1769,6 +1770,7 @@
         'walas-input': 'Input Data Wali Kelas (Absensi, Ekskul, Kenaikan Kelas)',
         'leger': 'Leger Nilai Kelas & Peringkat',
         'progres-rapor': 'Progres Pengisian Rapor per Guru & Mapel',
+        'nilai-belum-diisi': 'Nilai Belum Diisi & Pengingat WhatsApp per Guru',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
         'akun-guru': 'Daftar & Bagikan Akun Guru / Wali Kelas',
         'data-master': 'Impor Excel Model 8335 & Konfigurasi Google Sheets'
@@ -1781,6 +1783,7 @@
       if (tabId === 'walas-input') renderWalasInput(content);
       if (tabId === 'leger') renderLeger(content);
       if (tabId === 'progres-rapor') renderProgresRapor(content);
+      if (tabId === 'nilai-belum-diisi') renderNilaiBelumDiisi(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
       if (tabId === 'akun-guru') renderAkunGuru(content);
       if (tabId === 'data-master') renderDataMaster(content);
@@ -4444,7 +4447,7 @@
       const opsional = new Set([...st.pilihan, ...st.layanan]);
       return [...st.wajib, ...st.pilihan, ...st.muatanLokal, ...st.layanan]
         .filter((m, i, semua) => semua.indexOf(m) === i)
-        .map(mapel => ({ mapel, pilihan: opsional.has(mapel) }));
+        .map(mapel => ({ mapel, pilihan: opsional.has(mapel), layanan: st.layanan.includes(mapel) }));
     }
 
     function dataProgresRapor(daftarKelas) {
@@ -4549,6 +4552,248 @@
     function cetakProgresRapor() {
       if (!['admin', 'walas'].includes(currentUser?.role) || currentTab !== 'progres-rapor') return;
       if (document.querySelector('#progres-print-area tbody tr')) window.print();
+    }
+
+    // ==================== NILAI BELUM DIISI & PENGINGAT WA (diporting dari e-Rapor SMK) ====================
+    // Nilai dianggap belum diisi bila tidak ada baris di tab Nilai atau nilai_akhir 0 (sama seperti Progres).
+    // Pesan WhatsApp tidak pernah dikirim otomatis: hanya bisa disalin atau dibuka di WhatsApp tanpa nomor.
+    let kelasPengingat = 'ALL';
+    const KUNCI_PENGAMPU_PENGINGAT = 'erapor_smp_pengampu_pengingat_v1';
+    let pesanPengingat = [];
+
+    function bacaPilihanPengampuPengingat() {
+      try {
+        const data = JSON.parse(localStorage.getItem(KUNCI_PENGAMPU_PENGINGAT) || '{}');
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      } catch (_) { return {}; }
+    }
+
+    function daftarGuruPengingat() {
+      const peta = new Map();
+      for (const u of db.users || []) {
+        if (!['guru', 'walas', 'admin'].includes(String(u.role || '').toLowerCase())) continue;
+        const kunci = kunciGuruPengingat(u);
+        if (!kunci) continue;
+        const nama = String(u.nama || u.username);
+        const lama = peta.get(kunci);
+        if (!lama || nama.length > lama.nama.length) peta.set(kunci, { kunci, nama });
+      }
+      return [...peta.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+    }
+
+    function dataNilaiBelumDiisi(daftarKelas) {
+      const izin = new Set(kelasWalasDiizinkan());
+      const kelasDiminta = new Set(daftarKelas.filter(kelas => izin.has(kelas)));
+      const perKelas = new Map();
+      for (const s of db.siswa) {
+        const nilai = nilaiTersimpanProgres.get(s);
+        if (!kelasDiminta.has(s.kelas) || !nilai) continue;
+        if (!perKelas.has(s.kelas)) perKelas.set(s.kelas, new Map());
+        const rekap = perKelas.get(s.kelas);
+        for (const { mapel, pilihan, layanan } of mapelProgresSmp(s.kelas)) {
+          if (!rekap.has(mapel)) rekap.set(mapel, { kelas: s.kelas, mapel, pilihan, layanan, total: 0, terisi: 0, kosong: [] });
+          const baris = rekap.get(mapel);
+          baris.total++;
+          if (nilai.has(mapel)) baris.terisi++;
+          else baris.kosong.push(s);
+        }
+      }
+      const pilihanTersimpan = bacaPilihanPengampuPengingat();
+      const guru = daftarGuruPengingat();
+      const guruPerKunci = new Map(guru.map(g => [g.kunci, g]));
+      return [...perKelas.values()].flatMap(rekap => [...rekap.values()])
+        .map(baris => {
+          const kandidat = [...new Map(pengampuKelasMapel(baris.kelas, baris.mapel)
+            .map(u => guruPerKunci.get(kunciGuruPengingat(u)))
+            .filter(Boolean).map(g => [g.kunci, g])).values()];
+          const ditetapkan = false;
+          const dipilih = ditetapkan ? null : guruPerKunci.get(pilihanTersimpan[`${baris.kelas}||${baris.mapel}`]);
+          const pengampu = dipilih || (kandidat.length === 1 ? kandidat[0] : null);
+          return { ...baris, kandidat, pengampu, dipilihManual: !!dipilih, ditetapkan };
+        })
+        // Mapel pilihan dan layanan BK hanya dihitung bila dipakai di kelas itu (ada nilai atau ada guru pengampunya).
+        .filter(b => b.kosong.length && (!b.pilihan || b.terisi || b.kandidat.length || b.dipilihManual))
+        .sort((a, b) => a.kelas.localeCompare(b.kelas, 'id', { numeric: true }) ||
+          namaTampilMapel(a.mapel, a.kelas).localeCompare(namaTampilMapel(b.mapel, b.kelas), 'id'));
+    }
+
+    function sapaanWaktuPengingat(tanggal = new Date()) {
+      const jam = Number(tanggal.toLocaleString('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', hour12: false })) % 24;
+      if (jam < 11) return 'Selamat pagi';
+      if (jam < 15) return 'Selamat siang';
+      if (jam < 18) return 'Selamat sore';
+      return 'Selamat malam';
+    }
+
+    function pesanPengingatGuru(namaGuru, baris, waktu = sinkronProgresTerakhir || new Date()) {
+      const tanggal = waktu.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const bagian = baris.map(b => {
+        const judul = `*${b.kelas} - ${namaTampilMapel(b.mapel, b.kelas)}*`;
+        const catatan = b.pilihan && !b.layanan ? ' (mapel pilihan, abaikan siswa yang tidak mengambil)' : '';
+        if (b.kosong.length === b.total) return `${judul}: semua siswa (${b.total}) belum ada nilai${catatan}`;
+        return `${judul}: ${b.kosong.length} siswa belum ada nilai${catatan}\n` +
+          b.kosong.map((s, i) => `${i + 1}. ${s.nama}`).join('\n');
+      }).join('\n\n');
+      const sapaan = namaGuru ? `Bapak/Ibu ${namaGuru}` : 'Bapak/Ibu guru pengampu';
+      const pengirim = currentUser?.nama ? `\n\nSalam,\n${currentUser.nama}` : '';
+      return `${sapaanWaktuPengingat()} ${sapaan},\n\n` +
+        `Menurut e-Rapor SMP ${db.sekolah.nama} (${labelSemesterSmp()}) per ${tanggal} WIB, nilai akhir berikut belum terisi:\n\n` +
+        `${bagian}\n\n` +
+        `Mohon bantuan Bapak/Ibu untuk melengkapinya di menu Nilai Akademik & TP, lalu tekan Simpan Nilai. ` +
+        `Jika nilainya sudah diisi, mohon dicek kembali apakah sudah tersimpan. Terima kasih banyak.${pengirim}`;
+    }
+
+    function kelompokPengingat(baris) {
+      const kelompok = new Map();
+      for (const b of baris) {
+        const kunci = b.pengampu ? b.pengampu.kunci : (b.kandidat.length ? '__konfirmasi__' : '__belum__');
+        if (!kelompok.has(kunci)) kelompok.set(kunci, {
+          kunci,
+          nama: b.pengampu?.nama || '',
+          judul: b.pengampu?.nama || (b.kandidat.length ? 'Pengampu perlu dipilih' : 'Pengampu belum ditemukan'),
+          baris: []
+        });
+        kelompok.get(kunci).baris.push(b);
+      }
+      return [...kelompok.values()].sort((a, b) =>
+        (a.kunci.startsWith('__') ? 1 : 0) - (b.kunci.startsWith('__') ? 1 : 0) || a.judul.localeCompare(b.judul, 'id'));
+    }
+
+    function renderNilaiBelumDiisi(container) {
+      if (!['admin', 'walas'].includes(currentUser?.role)) { container.textContent = 'Akses menu ditolak.'; return; }
+      const daftar = kelasWalasDiizinkan().slice().sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+      const admin = currentUser.role === 'admin';
+      if (!(admin && kelasPengingat === 'ALL') && !daftar.includes(kelasPengingat)) kelasPengingat = admin ? 'ALL' : daftar[0];
+      const sinkron = sinkronProgresTerakhir;
+      const baris = sinkron && daftar.length ? dataNilaiBelumDiisi(kelasPengingat === 'ALL' ? daftar : [kelasPengingat]) : [];
+      const kelompok = kelompokPengingat(baris);
+      const guru = daftarGuruPengingat();
+      pesanPengingat = kelompok.map(k => pesanPengingatGuru(k.nama, k.baris, sinkron || new Date()));
+      const jumlahKosong = baris.reduce((n, b) => n + b.kosong.length, 0);
+      const kolom = 'border border-slate-300 px-3 py-2 align-top';
+
+      const selPengampu = b => {
+        const kunciPilih = b.dipilihManual ? b.pengampu.kunci : (b.pengampu && b.kandidat.length === 1 ? b.pengampu.kunci : '');
+        const kandidatKunci = new Set(b.kandidat.map(g => g.kunci));
+        const opsi = g => `<option value="${escHtml(g.kunci)}" ${g.kunci === kunciPilih ? 'selected' : ''}>${escHtml(g.nama)}</option>`;
+        return `<select class="mt-1 block w-full rounded border border-slate-300 p-1 text-xs" aria-label="Pilih guru pengampu"
+            data-kelas="${escHtml(b.kelas)}" data-mapel="${escHtml(b.mapel)}" onchange="pilihPengampuPengingat(this)">
+            <option value="">${admin && b.ditetapkan ? '(kembali ikuti data Ampu)' : (b.kandidat.length > 1 ? 'Pilih salah satu' : '(belum dipilih)')}</option>
+            ${b.kandidat.length ? `<optgroup label="${b.ditetapkan ? 'Ditetapkan admin' : 'Sesuai data Ampu / penilaian'}">${b.kandidat.map(opsi).join('')}</optgroup>` : ''}
+            <optgroup label="Guru lain">${guru.filter(g => !kandidatKunci.has(g.kunci)).map(opsi).join('')}</optgroup>
+          </select>`;
+      };
+      const rows = baris.map(b => {
+        const namaGuru = b.pengampu ? `<span class="font-semibold">${escHtml(b.pengampu.nama)}</span>`
+          : (b.kandidat.length > 1
+              ? `<span class="font-semibold text-amber-800">Perlu dipilih</span><span class="block text-[11px] text-slate-600">${b.kandidat.map(g => escHtml(g.nama)).join(', ')}</span>`
+              : '<span class="font-semibold text-red-700">Belum ditemukan</span>');
+        const siswa = b.kosong.length === b.total ? `<span class="italic">Semua siswa (${b.total})</span>`
+          : b.kosong.map(s => escHtml(s.nama)).join(', ');
+        return `<tr>
+          <td class="${kolom} whitespace-nowrap">${escHtml(b.kelas)}</td>
+          <td class="${kolom}">${escHtml(namaTampilMapel(b.mapel, b.kelas))}${b.pilihan ? `<span class="block text-[11px] text-slate-500">${b.layanan ? 'Layanan' : 'Mapel pilihan'}</span>` : ''}</td>
+          <td class="${kolom}">${namaGuru}${b.ditetapkan ? '<span class="block text-[11px] text-emerald-700">Ditetapkan admin</span>' : ''}${admin || (!b.ditetapkan && (b.kandidat.length !== 1 || b.dipilihManual)) ? selPengampu(b) : ''}</td>
+          <td class="${kolom} text-center whitespace-nowrap">${b.kosong.length} dari ${b.total}</td>
+          <td class="${kolom}">${siswa}</td>
+        </tr>`;
+      }).join('');
+      const kartu = kelompok.map((k, i) => `
+        <div class="rounded-xl border ${k.kunci.startsWith('__') ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'} p-4" data-pengingat-guru="${escHtml(k.kunci)}">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p class="font-bold text-sm">${escHtml(k.judul)}</p>
+              <p class="text-xs text-slate-600">${k.baris.map(b => escHtml(`${b.kelas} ${namaTampilMapel(b.mapel, b.kelas)}`)).join(' · ')}</p>
+              ${k.kunci.startsWith('__') ? '<p class="text-xs text-amber-800 mt-1">Pilih guru pengampu di tabel atas agar pesan ini masuk ke guru yang tepat.</p>' : ''}
+            </div>
+            <div class="flex gap-2">
+              <button type="button" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white" onclick="salinPengingat(${i}, this)">Salin</button>
+              <a class="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-semibold text-emerald-800" target="_blank" rel="noopener"
+                href="https://wa.me/?text=${encodeURIComponent(pesanPengingat[i])}">Buka WhatsApp</a>
+            </div>
+          </div>
+          <textarea readonly rows="8" class="mt-3 w-full rounded-lg border border-slate-300 bg-white p-2 font-mono text-xs" aria-label="Pesan pengingat untuk ${escHtml(k.judul)}">${escHtml(pesanPengingat[i])}</textarea>
+        </div>`).join('');
+      const waktu = sinkron?.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+      container.innerHTML = `
+        <div class="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+          <div class="flex flex-wrap items-end gap-3">
+            <div>
+              <label for="pilih-kelas-pengingat" class="text-xs font-semibold">Kelas</label>
+              <select id="pilih-kelas-pengingat" class="mt-1 block rounded-lg border border-slate-300 p-2 text-sm" onchange="kelasPengingat = this.value; navigate('nilai-belum-diisi')">
+                ${admin ? '<option value="ALL">Semua kelas</option>' : ''}
+                ${daftar.map(k => `<option value="${escHtml(k)}" ${k === kelasPengingat ? 'selected' : ''}>${escHtml(k)}</option>`).join('')}
+              </select>
+            </div>
+            <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50" onclick="segarkanNilaiBelumDiisi(this)">Sinkronkan nilai</button>
+          </div>
+          ${waktu ? `<p class="mt-2 text-xs text-slate-600" data-ringkasan-pengingat>Sinkron terakhir ${waktu} WIB · ${baris.length} kelas-mapel belum lengkap · ${jumlahKosong} nilai belum diisi · ${kelompok.length} pesan pengingat</p>` : ''}
+        </div>
+        ${!daftar.length ? '<p class="text-sm text-slate-600">Belum ada kelas yang dapat diakses.</p>'
+          : !sinkron ? '<p class="text-sm text-slate-600">Tekan Sinkronkan nilai untuk memuat nilai terbaru dari Google Sheets.</p>'
+          : !baris.length ? '<p class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-pengingat-lengkap>Semua nilai mapel di kelas ini sudah terisi.</p>'
+          : `
+        <section class="rounded-xl border border-slate-200 bg-white p-4">
+          <h2 class="text-base font-bold">Nilai yang belum diisi</h2>
+          <div class="mt-3 overflow-x-auto">
+            <table class="w-full border-collapse text-xs" id="tabel-nilai-belum-diisi">
+              <thead class="bg-slate-100 text-left"><tr>
+                ${['Kelas', 'Mata pelajaran', 'Guru pengampu', 'Belum diisi', 'Siswa'].map(h => `<th class="${kolom}">${h}</th>`).join('')}
+              </tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs text-slate-600">Belum diisi berarti nilai akhir di Google Sheets kosong atau 0. Mapel pilihan dan layanan BK hanya muncul bila sudah ada nilai atau guru pengampunya. ${TEKS_SUMBER_PENGAMPU_PENGINGAT} ${admin ? TEKS_PILIHAN_ADMIN_PENGINGAT : 'Pilihan guru di tabel ini disimpan di perangkat ini saja.'}</p>
+        </section>
+        <section class="mt-4">
+          <h2 class="text-base font-bold mb-1">Pesan pengingat WhatsApp per guru</h2>
+          <p class="text-xs text-slate-600 mb-3">Pesan tidak terkirim otomatis. Tekan Salin lalu tempel di chat WhatsApp guru, atau Buka WhatsApp untuk memilih kontak.</p>
+          <div class="grid gap-3 lg:grid-cols-2">${kartu}</div>
+        </section>`}`;
+    }
+
+    const TEKS_SUMBER_PENGAMPU_PENGINGAT = 'Guru pengampu dibaca dari data Ampu; bila Ampu tidak menyebut mapel, dari guru yang terakhir menyimpan nilai atau TP mapel itu.';
+    const TEKS_PILIHAN_ADMIN_PENGINGAT = 'Pilihan guru di tabel ini disimpan di perangkat ini saja.';
+
+    async function pilihPengampuPengingat(sel) {
+      if (!['admin', 'walas'].includes(currentUser?.role)) return;
+      const data = bacaPilihanPengampuPengingat();
+      const kunci = `${sel.dataset.kelas}||${sel.dataset.mapel}`;
+      if (sel.value) data[kunci] = sel.value; else delete data[kunci];
+      try { localStorage.setItem(KUNCI_PENGAMPU_PENGINGAT, JSON.stringify(data)); } catch (_) {}
+      renderNilaiBelumDiisi(document.getElementById('main-content'));
+    }
+
+    async function salinPengingat(i, tombol) {
+      const teks = pesanPengingat[i];
+      if (!teks) return;
+      let berhasil = false;
+      try {
+        if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(teks); berhasil = true; }
+      } catch (_) {}
+      if (!berhasil) {
+        const area = tombol?.closest('[data-pengingat-guru]')?.querySelector('textarea');
+        if (area) {
+          area.focus(); area.select();
+          try { berhasil = document.execCommand('copy'); } catch (_) {}
+        }
+      }
+      if (tombol) {
+        tombol.textContent = berhasil ? 'Tersalin' : 'Salin manual';
+        setTimeout(() => { if (tombol.isConnected) tombol.textContent = 'Salin'; }, 2000);
+      }
+      if (!berhasil) alert('Browser tidak mengizinkan salin otomatis. Teks pesan sudah dipilih, tekan Ctrl+C (atau tahan lalu Salin di HP).');
+    }
+
+    async function segarkanNilaiBelumDiisi(tombol) {
+      if (!['admin', 'walas'].includes(currentUser?.role)) return;
+      tombol.disabled = true;
+      const berhasil = await syncFromGoogleSheets();
+      tombol.disabled = false;
+      if (currentTab !== 'nilai-belum-diisi' || !currentUser) return;
+      renderNilaiBelumDiisi(document.getElementById('main-content'));
+      lucide.createIcons();
+      if (!berhasil || !sinkronProgresTerakhir) alert('Data nilai belum berhasil diperbarui dari Google Sheets.');
     }
 
     function escHtml(teks) {
