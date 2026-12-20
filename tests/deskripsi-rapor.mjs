@@ -333,7 +333,8 @@ assert.match(ambilFungsi("renderInputNilai"), /<fieldset \$\{guruLain \? 'disabl
   assert.match(cfgFn, /Object\.keys\(drafNilai\[scope\] \|\| \{\}\)\.length/);
   assert.match(ambilFungsi("getTpListForScope"), /if \(!\(Number\(cfg\.jumlahTp\) >= 1\)\) return \[\];/);
   const render = ambilFungsi("renderInputNilai");
-  assert.match(render, /const pengajarAktif = namaPengatur;/);
+  // Guru yang ditetapkan admin (menu Atur Guru Pengampu) didahulukan; tanpa penetapan tetap guru penyimpan nilai.
+  assert.match(render, /const pengajarAktif = (namaDitetapkan\.length \? escHtml\(namaDitetapkan\.join\(', '\)\) : )?namaPengatur;/);
   assert.match(render, /\$\{pengajarAktif\}/);
   assert.doesNotMatch(render, /Pengajar Aktif<\/span>\s*<span class="font-semibold text-blue-900">\$\{currentUser/);
   // Konfigurasi lokal tanpa revisi (isian bawaan lama) dibuang saat aplikasi dimuat.
