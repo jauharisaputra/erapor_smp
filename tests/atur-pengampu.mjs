@@ -32,7 +32,8 @@ const awalServer = () => buatServer({
   tpList: [{ id_tp: 'TP1', teacher_key: 'reweni', kelas: 'VII A', mapel: IPS, deskripsi_tp: 'memahami interaksi sosial' }],
 });
 const server = awalServer();
-const { check, ...st } = pemeriksa();
+const st = pemeriksa();
+const { check } = st;
 const pengampu = (d, kelas, mapel) => d.ev(`pengampuKelasMapel(${J(kelas)}, ${J(mapel)}).map(u => u.username)`);
 const baris = (d, kelas, mapel) => [...d.doc.querySelectorAll('#tabel-atur-pengampu tr[data-kelas]')].find(tr => tr.dataset.kelas === kelas && tr.dataset.mapel === mapel);
 async function pilih(d, tr, ke, nilai) {

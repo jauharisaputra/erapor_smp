@@ -33,7 +33,8 @@ for (const s of siswa.filter(s => s.kelas === 'VII A')) {
 }
 nilai.push(nilaiBaris('711', 'Matematika', 85)); // VII B: hanya satu nilai
 const server = buatServer({ users, siswa, nilai });
-const { check, ...st } = pemeriksa();
+const st = pemeriksa();
+const { check } = st;
 
 // 1. Admin
 {

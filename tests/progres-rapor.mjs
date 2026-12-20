@@ -34,7 +34,8 @@ const tpList = [
   { id_tp: 'TP1', teacher_key: 'reweni', kelas: 'VII A', mapel: IPS, deskripsi_tp: 'memahami interaksi sosial' },
 ];
 const server = buatServer({ users, siswa, nilai, tpList });
-const { check, ...st } = pemeriksa();
+const st = pemeriksa();
+const { check } = st;
 
 // 1. Admin: semua kelas
 {
