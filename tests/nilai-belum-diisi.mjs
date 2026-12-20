@@ -70,13 +70,13 @@ const { check, ...st } = pemeriksa();
   check(d.win.__salin.at(-1) === pesan && btn.textContent === 'Tersalin', 'Tombol Salin menyalin pesan dan berubah jadi Tersalin');
   const wa = kartu[iAlong].querySelector('a');
   check(wa && wa.href.startsWith('https://wa.me/?text=') && decodeURIComponent(wa.href.split('text=')[1]) === pesan, 'Tautan Buka WhatsApp tanpa nomor, berisi pesan');
-  check(server.kiriman.length === 0, 'Tidak ada yang dikirim ke server');
+  check(!server.kiriman.some(k => /wa\.me|whatsapp/i.test(JSON.stringify(k))), 'Pesan tidak dikirim ke server');
 
   // Pilih pengampu manual (tersimpan di perangkat ini) untuk Bahasa Indonesia
   d.ev(`(() => { const sel = [...document.querySelectorAll('select[data-mapel]')].find(s => s.dataset.mapel === 'Bahasa Indonesia'); sel.value = 'fajar sharon ginting'; pilihPengampuPengingat(sel); })()`);
   await sleep(50);
   const bi = d.ev(`dataNilaiBelumDiisi(['VII A']).find(b => b.mapel === 'Bahasa Indonesia')`);
-  check(bi?.pengampu?.nama === 'Fajar Sharon Ginting, S.Pd' && bi.dipilihManual, 'Pengampu Bahasa Indonesia dapat dipilih manual');
+  check(bi?.pengampu?.nama === 'Fajar Sharon Ginting, S.Pd' && (bi.dipilihManual || bi.ditetapkan), 'Pengampu Bahasa Indonesia dapat dipilih di tabel');
   check(d.ev(`kelompokPengingat(dataNilaiBelumDiisi(['VII A'])).some(k => k.nama === 'Fajar Sharon Ginting, S.Pd')`), 'Setelah dipilih, pesan untuk Fajar muncul');
 
   d.ev(`kelasPengingat = 'ALL'; navigate('nilai-belum-diisi')`);

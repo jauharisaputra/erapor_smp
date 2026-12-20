@@ -1702,6 +1702,7 @@
         { id: 'nilai-belum-diisi', label: 'Nilai Belum Diisi & Pengingat', icon: 'bell-ring', roles: ['walas', 'admin'] },
         { id: 'cetak-rapor', label: 'Cetak Rapor', icon: 'printer', roles: ['walas', 'admin'] },
         { id: 'akun-guru', label: 'Akun Guru & Wali Kelas', icon: 'users', roles: ['admin'] },
+        { id: 'atur-pengampu', label: 'Atur Guru Pengampu', icon: 'user-check', roles: ['admin'] },
         { id: 'data-master', label: 'Impor Model 8335 & Server', icon: 'upload-cloud', roles: ['admin'] }
       ];
     const menuKelasWalas = ['walas-input', 'leger', 'cetak-rapor'];
@@ -1773,6 +1774,7 @@
         'nilai-belum-diisi': 'Nilai Belum Diisi & Pengingat WhatsApp per Guru',
         'cetak-rapor': 'Pratinjau & Cetak Rapor Kurikulum Merdeka',
         'akun-guru': 'Daftar & Bagikan Akun Guru / Wali Kelas',
+        'atur-pengampu': 'Atur Guru Pengampu per Kelas & Mata Pelajaran',
         'data-master': 'Impor Excel Model 8335 & Konfigurasi Google Sheets'
       };
       document.getElementById('page-title').textContent = titles[tabId] || 'Dashboard';
@@ -1786,6 +1788,7 @@
       if (tabId === 'nilai-belum-diisi') renderNilaiBelumDiisi(content);
       if (tabId === 'cetak-rapor') renderCetakRapor(content);
       if (tabId === 'akun-guru') renderAkunGuru(content);
+      if (tabId === 'atur-pengampu') renderAturPengampu(content);
       if (tabId === 'data-master') renderDataMaster(content);
       
       lucide.createIcons();
@@ -2649,8 +2652,11 @@
       const tpAktif = getTpListForScope(selectedKelas, mapelAktif);
       const guruLain = hanyaLihatPenilaian(selectedKelas, mapelAktif);
       const namaPengatur = guruLain ? guruLain.nama : (currentUser ? currentUser.nama : 'Guru');
-      // Pengajar aktif mengikuti mapel yang dipilih: guru mapel yang menyimpan nilai kelas+mapel ini.
-      const pengajarAktif = namaPengatur;
+      // Pengajar aktif mengikuti mapel yang dipilih: guru yang ditetapkan admin (Atur Guru Pengampu),
+      // atau guru mapel yang menyimpan nilai kelas+mapel ini.
+      const aturPengajar = aturanPengampu(selectedKelas, mapelAktif);
+      const namaDitetapkan = aturPengajar ? akunDariAturan(aturPengajar).map(u => u.nama || u.username) : [];
+      const pengajarAktif = namaDitetapkan.length ? escHtml(namaDitetapkan.join(', ')) : namaPengatur;
       const belumDiatur = !guruLain && pengaturanBelumDiisi(cfg);
       const tampilKonfig = showKonfigPenilaian || belumDiatur;
 
@@ -4324,6 +4330,257 @@
       w.document.close();
     }
 
+    // ==================== ATUR GURU PENGAMPU (diporting dari e-Rapor SMK, tersimpan di database) ====================
+    // Admin menetapkan guru per kelas + mapel. Semua penetapan disimpan sebagai satu baris khusus tab TP
+    // (__erapor_pengampu_v1__, lewat saveTpScope; tanpa ubah Apps Script) dan berlaku di semua perangkat untuk
+    // Pengajar Aktif, Progres Pengisian Rapor, dan Nilai Belum Diisi & Pengingat. Guru kosong = kembali ke data Ampu.
+    // Hanya baris yang disimpan akun admin yang dipakai. Kepemilikan penilaian (siapa yang boleh mengubah nilai) tidak berubah.
+    const MAPEL_ATUR_PENGAMPU = '__erapor_pengampu_v1__';
+    let aturPengampu = new Map();
+
+    function kunciKelasMapel(kelas) {
+      return String(kelas || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    }
+
+    function kunciAturPengampu(kelas, mapel) {
+      return JSON.stringify([kunciKelasMapel(kelas), String(mapel || '')]);
+    }
+
+    function aturPengampuValid(data) {
+      return !!data && typeof data.kelas === 'string' && !!data.kelas.trim() && typeof data.mapel === 'string' && !!data.mapel &&
+        Array.isArray(data.guru) && data.guru.length <= 4 && data.guru.every(g => typeof g === 'string' && g.trim()) &&
+        typeof data.oleh === 'string' && !!data.oleh.trim();
+    }
+
+    function muatAturPengampu() {
+      if (!barisKhususDimuat) return;
+      const data = bacaBarisKhusus(MAPEL_ATUR_PENGAMPU, '');
+      const peta = new Map();
+      if (data && pengirimAdmin(data.oleh) && data.aturan && typeof data.aturan === 'object') {
+        for (const entri of Object.values(data.aturan)) {
+          if (aturPengampuValid(entri) && entri.guru.length) peta.set(kunciAturPengampu(entri.kelas, entri.mapel), entri);
+        }
+      }
+      aturPengampu = peta;
+    }
+    PEMUAT_BARIS_KHUSUS.push(muatAturPengampu);
+
+    function cariAkun(username) {
+      const kunci = String(username || '').trim().toLowerCase();
+      return (db.users || []).find(u => String(u.username || '').trim().toLowerCase() === kunci);
+    }
+
+    // Penetapan yang berlaku untuk kelas+mapel, atau null bila mengikuti kolom Ampu.
+    function aturanPengampu(kelas, mapel) {
+      const data = aturPengampu.get(kunciAturPengampu(kelas, mapel));
+      if (!data || !data.guru.length || !pengirimAdmin(data.oleh)) return null;
+      return data;
+    }
+
+    function akunDariAturan(data) {
+      return data.guru.map(cariAkun).filter(Boolean);
+    }
+
+    // Satu orang bisa punya dua akun (mis. guru dan wali kelas): keduanya dianggap sama.
+    function samaOrangGuru(a, b) {
+      if (!a || !b) return false;
+      const ua = String(a.username || a.loginUsername || '').trim().toLowerCase();
+      const ub = String(b.username || b.loginUsername || '').trim().toLowerCase();
+      return (ua && ua === ub) || kunciGuruPengingat(a) === kunciGuruPengingat(b);
+    }
+
+    // Daftar orang (bukan akun) untuk pilihan guru. Akun ganda satu orang digabung.
+    function daftarOrangGuru() {
+      const peta = new Map();
+      for (const u of db.users || []) {
+        if (!['guru', 'walas', 'admin'].includes(String(u.role || '').toLowerCase())) continue;
+        const kunci = kunciGuruPengingat(u);
+        if (!kunci) continue;
+        const nama = String(u.nama || u.username);
+        const lama = peta.get(kunci) || { kunci, nama, akun: [] };
+        if (nama.length > lama.nama.length) lama.nama = nama;
+        lama.akun.push(String(u.username).trim().toLowerCase());
+        peta.set(kunci, lama);
+      }
+      return [...peta.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+    }
+
+    async function simpanAturPengampu(kelas, mapel, kunciOrang) {
+      if (currentUser?.role !== 'admin') return { ok: false, pesan: 'Hanya admin yang dapat mengatur guru pengampu.' };
+      const orang = new Map(daftarOrangGuru().map(o => [o.kunci, o]));
+      const guru = [...new Set((kunciOrang || []).filter(Boolean))].map(k => orang.get(k)?.akun[0]).filter(Boolean);
+      const oleh = String(currentUser.loginUsername || '').trim().toLowerCase();
+      const waktu = new Date().toISOString();
+      const entri = { kelas: kunciKelasMapel(kelas), mapel, guru, oleh, waktu };
+      if (!aturPengampuValid(entri)) return { ok: false, pesan: 'Data guru pengampu tidak valid.' };
+      const peta = new Map(aturPengampu);
+      if (guru.length) peta.set(kunciAturPengampu(kelas, mapel), entri);
+      else peta.delete(kunciAturPengampu(kelas, mapel));
+      if (GAS_WEB_APP_URL) {
+        try {
+          await simpanBarisKhusus(MAPEL_ATUR_PENGAMPU, '', { aturan: Object.fromEntries(peta), oleh, waktu });
+        } catch (err) {
+          console.warn('Simpan guru pengampu:', err);
+          return { ok: false, pesan: (err && err.message) || 'Tidak dapat terhubung ke Google Sheets.' };
+        }
+      }
+      aturPengampu = peta;
+      return { ok: true };
+    }
+
+    // ---- Menu Atur Guru Pengampu (admin) ----
+    let filterKelasAturPengampu = 'ALL';
+    let filterStatusAturPengampu = 'semua';
+    let filterGuruAturPengampu = '';
+    const statusAturPengampuBaris = new Map();
+
+    const LABEL_STATUS_PENGAMPU = {
+      diatur: { teks: 'Ditetapkan admin', kelas: 'bg-emerald-100 text-emerald-800' },
+      ampu: { teks: 'Dari data Ampu', kelas: 'bg-slate-100 text-slate-700' },
+      nilai: { teks: 'Dari guru yang menyimpan nilai/TP', kelas: 'bg-sky-100 text-sky-800' },
+      ganda: { teks: 'Ampu cocok ke lebih dari satu guru', kelas: 'bg-amber-100 text-amber-900' },
+      kosong: { teks: 'Belum ada guru', kelas: 'bg-red-100 text-red-800' },
+      pilihan: { teks: 'Belum ada guru (mapel pilihan/layanan, mungkin tidak dipakai)', kelas: 'bg-slate-100 text-slate-500' }
+    };
+
+    function orangDariAkun(daftarAkun) {
+      return [...new Map(daftarAkun.map(u => [kunciGuruPengingat(u), u])).keys()];
+    }
+
+    function dataAturPengampu() {
+      const kelasUrut = getDaftarKelas().slice().sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+      return kelasUrut.flatMap(kelas => mapelProgresSmp(kelas).map(({ mapel, pilihan }) => {
+        const atur = aturanPengampu(kelas, mapel);
+        const dariAmpu = orangDariAkun(pengampuMenurutAmpu(kelas, mapel));
+        const dariNilai = dariAmpu.length ? [] : orangDariAkun(pengampuDariPenilaian(kelas, mapel));
+        const saranAmpu = dariAmpu.length ? dariAmpu : dariNilai;
+        const guru = atur ? orangDariAkun(akunDariAturan(atur)) : (saranAmpu.length === 1 ? saranAmpu : []);
+        const adaNilai = db.siswa.some(s => s.kelas === kelas && nilaiAkhirTerisi(s.nilaiMapel?.[mapel]) !== null);
+        const status = atur ? 'diatur' : dariAmpu.length === 1 ? 'ampu' : dariAmpu.length > 1 ? 'ganda'
+          : dariNilai.length ? 'nilai' : (pilihan && !adaNilai ? 'pilihan' : 'kosong');
+        return { kelas, mapel, pilihan, adaNilai, atur, saranAmpu, guru, status,
+          perluDicek: status === 'ganda' || status === 'kosong' };
+      }));
+    }
+
+    function renderAturPengampu(container) {
+      if (currentUser?.role !== 'admin') { container.textContent = 'Akses menu ditolak.'; return; }
+      const semua = dataAturPengampu();
+      const orang = daftarOrangGuru();
+      const namaOrang = new Map(orang.map(o => [o.kunci, o.nama]));
+      const daftarKelas = [...new Set(semua.map(b => b.kelas))];
+      if (filterKelasAturPengampu !== 'ALL' && !daftarKelas.includes(filterKelasAturPengampu)) filterKelasAturPengampu = 'ALL';
+      const baris = semua.filter(b =>
+        (filterKelasAturPengampu === 'ALL' || b.kelas === filterKelasAturPengampu) &&
+        (filterStatusAturPengampu === 'semua' || (filterStatusAturPengampu === 'perlu' ? b.perluDicek : b.status === 'diatur')) &&
+        (!filterGuruAturPengampu || b.guru.includes(filterGuruAturPengampu) || b.saranAmpu.includes(filterGuruAturPengampu)));
+      const hitung = s => semua.filter(b => b.status === s).length;
+      const kolom = 'border border-slate-300 px-2 py-2 align-top';
+      const pilihGuru = (b, ke) => {
+        const terpilih = b.guru[ke] || '';
+        const saran = new Set(b.saranAmpu);
+        const opsi = o => `<option value="${escHtml(o.kunci)}" ${o.kunci === terpilih ? 'selected' : ''}>${escHtml(o.nama)}</option>`;
+        return `<select class="block w-full rounded border border-slate-300 bg-white p-1 text-xs" data-guru-ke="${ke}"
+            aria-label="Guru ${ke + 1} untuk ${escHtml(`${b.kelas} ${namaTampilMapel(b.mapel, b.kelas)}`)}" onchange="ubahAturPengampu(this)">
+            <option value="">${ke === 0 ? (b.status === 'ganda' ? 'Pilih guru yang benar' : '(belum ada guru)') : '(tanpa guru kedua)'}</option>
+            ${saran.size ? `<optgroup label="Saran dari data Ampu / penilaian">${orang.filter(o => saran.has(o.kunci)).map(opsi).join('')}</optgroup>` : ''}
+            <optgroup label="Semua guru">${orang.filter(o => !saran.has(o.kunci)).map(opsi).join('')}</optgroup>
+          </select>`;
+      };
+      const rows = baris.map(b => {
+        const st = LABEL_STATUS_PENGAMPU[b.status];
+        const info = statusAturPengampuBaris.get(kunciAturPengampu(b.kelas, b.mapel));
+        const saran = b.saranAmpu.length
+          ? `<span class="block mt-1 text-[11px] text-slate-500">Menurut ${b.status === 'nilai' || (b.atur && !pengampuMenurutAmpu(b.kelas, b.mapel).length) ? 'penilaian' : 'Ampu'}: ${b.saranAmpu.map(k => escHtml(namaOrang.get(k) || k)).join(', ')}</span>` : '';
+        return `<tr data-kelas="${escHtml(b.kelas)}" data-mapel="${escHtml(b.mapel)}" data-status-pengampu="${b.status}">
+          <td class="${kolom} whitespace-nowrap">${escHtml(b.kelas)}</td>
+          <td class="${kolom}">${escHtml(namaTampilMapel(b.mapel, b.kelas))}${b.pilihan ? '<span class="block text-[11px] text-slate-500">Mapel pilihan / layanan</span>' : ''}${b.adaNilai ? '<span class="block text-[11px] text-slate-500">Sudah ada nilai</span>' : ''}</td>
+          <td class="${kolom} min-w-[12rem]">${pilihGuru(b, 0)}</td>
+          <td class="${kolom} min-w-[12rem]">${pilihGuru(b, 1)}</td>
+          <td class="${kolom}">
+            <span class="inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${st.kelas}">${st.teks}</span>${saran}
+            ${info ? `<span class="block mt-1 text-[11px] ${info.gagal ? 'text-red-700' : 'text-emerald-700'}" data-info-simpan>${escHtml(info.teks)}</span>` : ''}
+            ${b.atur ? `<button type="button" class="mt-1 block text-[11px] font-semibold text-blue-800 underline" onclick="kembalikanAturPengampu(this)">Kembali ikuti data Ampu</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('');
+      container.innerHTML = `
+        <div class="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+          <p class="text-sm text-slate-700">Pilih guru yang benar untuk setiap kelas dan mata pelajaran. Pilihan langsung tersimpan ke Google Sheets dan berlaku di semua perangkat untuk <b>Pengajar Aktif</b> di Input Nilai, <b>Progres Pengisian Rapor</b>, dan <b>Nilai Belum Diisi &amp; Pengingat</b>. Bila belum ditetapkan di sini, aplikasi membaca kolom Ampu di Akun Guru, lalu guru yang terakhir menyimpan nilai atau TP. Wali kelas tetap dibaca dari kolom Ampu. Siapa yang boleh mengubah nilai tidak berubah.</p>
+          <div class="mt-3 flex flex-wrap items-end gap-3">
+            <label class="text-xs font-semibold">Kelas
+              <select id="filter-kelas-pengampu" class="mt-1 block rounded-lg border border-slate-300 p-2 text-sm" onchange="filterKelasAturPengampu = this.value; navigate('atur-pengampu')">
+                <option value="ALL">Semua kelas</option>
+                ${daftarKelas.map(k => `<option value="${escHtml(k)}" ${k === filterKelasAturPengampu ? 'selected' : ''}>${escHtml(k)}</option>`).join('')}
+              </select></label>
+            <label class="text-xs font-semibold">Tampilkan
+              <select id="filter-status-pengampu" class="mt-1 block rounded-lg border border-slate-300 p-2 text-sm" onchange="filterStatusAturPengampu = this.value; navigate('atur-pengampu')">
+                ${[['semua', 'Semua'], ['perlu', 'Perlu dicek'], ['diatur', 'Sudah ditetapkan admin']].map(([v, t]) => `<option value="${v}" ${v === filterStatusAturPengampu ? 'selected' : ''}>${t}</option>`).join('')}
+              </select></label>
+            <label class="text-xs font-semibold">Guru
+              <select id="filter-guru-pengampu" class="mt-1 block rounded-lg border border-slate-300 p-2 text-sm" onchange="filterGuruAturPengampu = this.value; navigate('atur-pengampu')">
+                <option value="">Semua guru</option>
+                ${orang.map(o => `<option value="${escHtml(o.kunci)}" ${o.kunci === filterGuruAturPengampu ? 'selected' : ''}>${escHtml(o.nama)}</option>`).join('')}
+              </select></label>
+            <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50" onclick="segarkanAturPengampu(this)">Muat ulang dari Sheets</button>
+          </div>
+          <p class="mt-2 text-xs text-slate-600" data-ringkasan-atur-pengampu>${semua.length} kelas-mapel · ${hitung('diatur')} ditetapkan admin · ${hitung('ampu')} dari data Ampu · ${hitung('nilai')} dari penilaian · ${semua.filter(b => b.perluDicek).length} perlu dicek</p>
+        </div>
+        ${!semua.length ? '<p class="text-sm text-slate-600">Data siswa belum dimuat, jadi daftar kelas belum ada.</p>' : `
+        <section class="rounded-xl border border-slate-200 bg-white p-4">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-xs" id="tabel-atur-pengampu">
+              <thead class="bg-slate-100 text-left"><tr>
+                ${['Kelas', 'Mata pelajaran', 'Guru pengampu', 'Guru kedua (bila ada)', 'Keterangan'].map(h => `<th class="${kolom}">${h}</th>`).join('')}
+              </tr></thead>
+              <tbody>${rows || `<tr><td class="${kolom}" colspan="5">Tidak ada kelas-mapel untuk pilihan ini.</td></tr>`}</tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs text-slate-600">"Perlu dicek" berarti data Ampu cocok ke lebih dari satu guru atau belum ada gurunya. Mapel pilihan dan layanan BK tanpa guru dan tanpa nilai tidak dihitung perlu dicek, karena mungkin tidak dipakai kelas itu. Nilai yang sudah tersimpan tidak berubah.</p>
+        </section>`}`;
+    }
+
+    async function simpanBarisAturPengampu(tr, kunciOrang) {
+      const { kelas, mapel } = tr.dataset;
+      const kunci = kunciAturPengampu(kelas, mapel);
+      tr.querySelectorAll('select, button').forEach(el => { el.disabled = true; });
+      statusAturPengampuBaris.set(kunci, { teks: 'Menyimpan…' });
+      const hasil = await simpanAturPengampu(kelas, mapel, kunciOrang);
+      statusAturPengampuBaris.set(kunci, hasil.ok
+        ? { teks: kunciOrang.filter(Boolean).length ? (GAS_WEB_APP_URL ? 'Tersimpan di database' : 'Tersimpan di perangkat ini (mode lokal)') : 'Kembali mengikuti data Ampu' }
+        : { teks: `Belum tersimpan: ${hasil.pesan}`, gagal: true });
+      if (currentTab !== 'atur-pengampu') return;
+      const content = document.getElementById('main-content');
+      const gulir = [content.scrollTop, window.scrollY];
+      renderAturPengampu(content);
+      content.scrollTop = gulir[0];
+      window.scrollTo(0, gulir[1]);
+    }
+
+    function ubahAturPengampu(sel) {
+      const tr = sel.closest('tr[data-kelas]');
+      if (!tr || currentUser?.role !== 'admin') return;
+      const pilihan = [...tr.querySelectorAll('select[data-guru-ke]')].map(s => s.value).filter(Boolean);
+      return simpanBarisAturPengampu(tr, pilihan);
+    }
+
+    function kembalikanAturPengampu(tombol) {
+      const tr = tombol.closest('tr[data-kelas]');
+      if (!tr || currentUser?.role !== 'admin') return;
+      return simpanBarisAturPengampu(tr, []);
+    }
+
+    async function segarkanAturPengampu(tombol) {
+      if (currentUser?.role !== 'admin') return;
+      tombol.disabled = true;
+      const berhasil = await syncFromGoogleSheets();
+      tombol.disabled = false;
+      if (currentTab !== 'atur-pengampu' || !currentUser) return;
+      statusAturPengampuBaris.clear();
+      renderAturPengampu(document.getElementById('main-content'));
+      if (!berhasil) alert('Data belum berhasil dimuat ulang dari Google Sheets.');
+    }
+
     // ==================== PROGRES PENGISIAN RAPOR (diporting dari e-Rapor SMK) ====================
     // Terisi = nilai akhir di Google Sheets lebih dari 0 (dicatat saat sinkron; draf di perangkat tidak dihitung).
     // Mapel pilihan (Koding) dan layanan BK hanya ditampilkan bila sudah ada nilai atau guru pengampunya.
@@ -4423,8 +4680,11 @@
       return u ? [u] : [];
     }
 
-    // Guru yang mengampu mapel ini di kelas ini: kolom Ampu, lalu guru yang menyimpan nilai/TP.
+    // Guru yang mengampu mapel ini di kelas ini: penetapan admin (menu Atur Guru Pengampu),
+    // lalu kolom Ampu, lalu guru yang menyimpan nilai/TP.
     function pengampuKelasMapel(kelas, mapel) {
+      const atur = aturanPengampu(kelas, mapel);
+      if (atur) return akunDariAturan(atur);
       const ampu = pengampuMenurutAmpu(kelas, mapel);
       if (ampu.length) return ampu;
       return pengampuDariPenilaian(kelas, mapel);
@@ -4606,7 +4866,8 @@
           const kandidat = [...new Map(pengampuKelasMapel(baris.kelas, baris.mapel)
             .map(u => guruPerKunci.get(kunciGuruPengingat(u)))
             .filter(Boolean).map(g => [g.kunci, g])).values()];
-          const ditetapkan = false;
+          // Penetapan admin di menu Atur Guru Pengampu berlaku untuk semua perangkat dan mengalahkan pilihan lokal.
+          const ditetapkan = !!aturanPengampu(baris.kelas, baris.mapel);
           const dipilih = ditetapkan ? null : guruPerKunci.get(pilihanTersimpan[`${baris.kelas}||${baris.mapel}`]);
           const pengampu = dipilih || (kandidat.length === 1 ? kandidat[0] : null);
           return { ...baris, kandidat, pengampu, dipilihManual: !!dipilih, ditetapkan };
@@ -4752,11 +5013,18 @@
         </section>`}`;
     }
 
-    const TEKS_SUMBER_PENGAMPU_PENGINGAT = 'Guru pengampu dibaca dari data Ampu; bila Ampu tidak menyebut mapel, dari guru yang terakhir menyimpan nilai atau TP mapel itu.';
-    const TEKS_PILIHAN_ADMIN_PENGINGAT = 'Pilihan guru di tabel ini disimpan di perangkat ini saja.';
+    const TEKS_SUMBER_PENGAMPU_PENGINGAT = 'Guru pengampu dibaca dari menu Atur Guru Pengampu, atau bila admin belum menetapkannya dari data Ampu, lalu dari guru yang terakhir menyimpan nilai atau TP mapel itu.';
+    const TEKS_PILIHAN_ADMIN_PENGINGAT = 'Pilihan guru oleh admin di tabel ini tersimpan ke database untuk semua perangkat.';
 
     async function pilihPengampuPengingat(sel) {
       if (!['admin', 'walas'].includes(currentUser?.role)) return;
+      if (currentUser.role === 'admin') {
+        sel.disabled = true;
+        const hasil = await simpanAturPengampu(sel.dataset.kelas, sel.dataset.mapel, sel.value ? [sel.value] : []);
+        if (!hasil.ok) alert(`Guru pengampu belum tersimpan: ${hasil.pesan}`);
+        if (currentTab === 'nilai-belum-diisi') renderNilaiBelumDiisi(document.getElementById('main-content'));
+        return;
+      }
       const data = bacaPilihanPengampuPengingat();
       const kunci = `${sel.dataset.kelas}||${sel.dataset.mapel}`;
       if (sel.value) data[kunci] = sel.value; else delete data[kunci];

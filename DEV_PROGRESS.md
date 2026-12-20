@@ -13,3 +13,11 @@
 - Guru pengampu sama dengan Progres. Bila belum ditemukan atau lebih dari satu, guru dapat dipilih di tabel; pilihan wali kelas tersimpan di browser (`erapor_smp_pengampu_pengingat_v1`).
 - Pesan menyebut "e-Rapor SMP", semester aktif, waktu sinkron, dan nama pengirim. Mapel pilihan (Koding) diberi catatan "abaikan siswa yang tidak mengambil"; layanan BK hanya muncul bila sudah dipakai.
 - Uji: `node tests/nilai-belum-diisi.mjs index.html`.
+
+### Atur Guru Pengampu (admin)
+- Menu admin baru **Atur Guru Pengampu** setelah Akun Guru: per kelas dan mapel pilih guru pengampu (dan guru kedua), filter kelas / perlu dicek / sudah ditetapkan / guru, tombol **Kembali ikuti data Ampu** dan **Muat ulang dari Sheets**. Status: Ditetapkan admin, Dari data Ampu, Dari guru yang menyimpan nilai/TP (khusus SMP), Ampu ganda, Belum ada guru.
+- Simpan: satu baris khusus tab TP `__erapor_pengampu_v1__` lewat `simpanBarisKhusus` (aksi `saveTpScope` yang sudah ada; SMP tidak punya `addTP`). Isi `{ aturan: {kunci: {kelas, mapel, guru[username], oleh, waktu}}, oleh, waktu }`; simpan ulang mengganti seluruh isi. Hanya baris yang `oleh`-nya akun admin yang dipakai; baris rusak diabaikan. Gagal simpan: pilihan tidak berlaku dan baris menampilkan "Belum tersimpan: ...".
+- Dipakai di tempat yang sama dengan SMK: **Pengajar Aktif** di Input Nilai (nama guru yang ditetapkan; tanpa penetapan tetap guru yang menyimpan nilai), **Progres Pengisian Rapor**, dan **Nilai Belum Diisi & Pengingat** (penetapan admin mengalahkan pilihan lokal wali kelas; pilihan admin di tabel pengingat tersimpan ke database).
+- Tidak diporting: izin pengampu di Input Nilai/Gabung Nilai SMK (`akunMengampuMapel`), karena SMP tidak membatasi input per Ampu dan kepemilikan penilaian SMP (`pemilikPenilaian`, `hanyaLihatPenilaian`) sudah mengatur siapa yang mengubah nilai. Penetapan pengampu tidak mengubah mode lihat-saja.
+- Catatan: dua admin yang menyimpan bersamaan dapat saling menimpa (data terakhir dimuat saat sinkron); tekan Muat ulang dari Sheets bila ragu.
+- Uji: `node tests/atur-pengampu.mjs index.html`. Uji lama `tests/deskripsi-rapor.mjs` disesuaikan (Pengajar Aktif boleh didahului guru yang ditetapkan admin).
