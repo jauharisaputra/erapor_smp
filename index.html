@@ -1258,6 +1258,140 @@
       return !!u && (db.users || []).some(x => String(x.username || '').trim().toLowerCase() === u && x.role === 'admin');
     }
 
+    // ==================== TTD KEPALA SEKOLAH BERSAMA (DATABASE) ====================
+    // Port e-Rapor SMK PR #13. TTD kepala sekolah yang diunggah/digores admin di Cetak Rapor -> Tanda Tangan Digital
+    // disimpan ke tab TP sebagai baris khusus (simpanBarisKhusus, aksi saveTpScope; gambar panjang dipecah otomatis),
+    // sehingga semua wali kelas di perangkat mana pun memakai TTD yang sama. Hanya data dari akun admin yang dipakai.
+    // Isi kosong berarti admin menghapus TTD. Selama admin belum pernah menyimpan, TTD kepala sekolah tetap
+    // per browser seperti sebelumnya. Bila server gagal, TTD menunggu di browser admin dan dikirim ulang otomatis.
+    const MAPEL_TTD_BERSAMA = '__erapor_ttd_kepsek_v1__';
+    const KUNCI_TTD_KEPSEK_TERTUNDA = 'erapor_smp_ttd_kepsek_tertunda_v1';
+    const BATAS_TTD_DATABASE = 400000;
+    let ttdKepsekBersama = null;
+    let ttdKepsekDimuat = false;
+    let timerTtdKepsek = null;
+    let sedangKirimTtdKepsek = false;
+    let pesanTtdKepsek = '';
+
+    function gambarTtdValid(isi) {
+      return typeof isi === 'string' && (isi === '' ||
+        (isi.length <= BATAS_TTD_DATABASE && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(isi)));
+    }
+
+    function akunSayaTtd() {
+      return String(currentUser?.loginUsername || currentUser?.username || '').trim().toLowerCase();
+    }
+
+    function bacaTtdKepsekTertunda() {
+      try {
+        const data = JSON.parse(localStorage.getItem(KUNCI_TTD_KEPSEK_TERTUNDA) || 'null');
+        return data && data.jenis === 'kepsek' && gambarTtdValid(data.isi) ? data : null;
+      } catch (_) { return null; }
+    }
+
+    function tulisTtdKepsekTertunda(data) {
+      try {
+        if (data) localStorage.setItem(KUNCI_TTD_KEPSEK_TERTUNDA, JSON.stringify(data));
+        else localStorage.removeItem(KUNCI_TTD_KEPSEK_TERTUNDA);
+      } catch (_) {}
+    }
+
+    function ttdKepsekTertundaSaya() {
+      const data = bacaTtdKepsekTertunda();
+      return data && currentUser?.role === 'admin' && data.oleh === akunSayaTtd() ? data : null;
+    }
+
+    function muatTtdKepsekBersama() {
+      const data = bacaBarisKhusus(MAPEL_TTD_BERSAMA, '');
+      let terbaru = null;
+      if (data && data.jenis === 'kepsek' && gambarTtdValid(data.isi) && pengirimAdmin(data.oleh)) {
+        terbaru = { jenis: 'kepsek', isi: data.isi, oleh: String(data.oleh).trim().toLowerCase(), waktu: String(data.waktu || '') };
+      }
+      ttdKepsekBersama = terbaru;
+      ttdKepsekDimuat = true;
+      const tertunda = bacaTtdKepsekTertunda();
+      if (tertunda && terbaru && tertunda.isi === terbaru.isi) tulisTtdKepsekTertunda(null);
+      terapkanTtdKepsekBersama();
+    }
+    PEMUAT_BARIS_KHUSUS.push(() => { muatTtdKepsekBersama(); kirimTtdKepsekBersama(); });
+
+    function terapkanTtdKepsekBersama() {
+      const sumber = ttdKepsekTertundaSaya() || ttdKepsekBersama;
+      if (!sumber || db.sekolah.ttdKepsek === sumber.isi) return;
+      db.sekolah.ttdKepsek = sumber.isi;
+      saveSekolahTtdLocal();
+    }
+
+    // Wali kelas boleh mengatur TTD kepala sekolah di browsernya sendiri hanya selama admin belum menyimpan TTD bersama.
+    function bolehAturTtdKepsek() {
+      return currentUser?.role === 'admin' || !ttdKepsekBersama;
+    }
+
+    function statusTtdKepsekBersama() {
+      if (!GAS_WEB_APP_URL) return '';
+      if (pesanTtdKepsek) return pesanTtdKepsek;
+      if (ttdKepsekTertundaSaya()) return 'TTD kepala sekolah belum tersimpan ke database. Dicoba lagi otomatis.';
+      if (!ttdKepsekDimuat) return 'TTD kepala sekolah belum dimuat dari database.';
+      if (ttdKepsekBersama) {
+        if (!ttdKepsekBersama.isi) return 'Admin menghapus TTD kepala sekolah dari database; rapor dicetak tanpa TTD kepala sekolah.';
+        return db.sekolah.ttdKepsek === ttdKepsekBersama.isi
+          ? 'TTD kepala sekolah tersimpan di database dan dipakai semua wali kelas.'
+          : 'TTD kepala sekolah di browser ini berbeda dengan database.';
+      }
+      return currentUser?.role === 'admin'
+        ? (db.sekolah.ttdKepsek ? 'TTD kepala sekolah baru ada di browser ini. Simpan ke database agar dipakai semua wali kelas.'
+          : 'Belum ada TTD kepala sekolah di database.')
+        : 'Admin belum menyimpan TTD kepala sekolah ke database; TTD kepala sekolah di bawah hanya berlaku di browser ini.';
+    }
+
+    function tampilkanStatusTtdKepsek(pesan) {
+      pesanTtdKepsek = pesan || '';
+      document.querySelectorAll('[data-status-ttd-kepsek]').forEach(el => { el.textContent = statusTtdKepsekBersama(); });
+    }
+
+    function tetapkanTtdKepsekBersama(gambar) {
+      if (currentUser?.role !== 'admin') return;
+      const isi = gambar || '';
+      if (!gambarTtdValid(isi)) { alert('Format gambar TTD tidak didukung atau terlalu besar. Gunakan PNG atau JPG.'); return; }
+      const data = { jenis: 'kepsek', isi, oleh: akunSayaTtd(), waktu: new Date().toISOString() };
+      tulisTtdKepsekTertunda(data);
+      pesanTtdKepsek = '';
+      kirimTtdKepsekBersama();
+    }
+
+    async function kirimTtdKepsekBersama() {
+      clearTimeout(timerTtdKepsek);
+      const data = ttdKepsekTertundaSaya();
+      if (!data || !GAS_WEB_APP_URL || sedangKirimTtdKepsek) return;
+      if (ttdKepsekDimuat && ttdKepsekBersama && ttdKepsekBersama.isi === data.isi) {
+        tulisTtdKepsekTertunda(null);
+        tampilkanStatusTtdKepsek('');
+        return;
+      }
+      const akun = currentUser;
+      sedangKirimTtdKepsek = true;
+      tampilkanStatusTtdKepsek('Menyimpan TTD kepala sekolah ke database…');
+      try {
+        await simpanBarisKhusus(MAPEL_TTD_BERSAMA, '', data);
+        ttdKepsekBersama = { ...data };
+        ttdKepsekDimuat = true;
+        const kini = bacaTtdKepsekTertunda();
+        if (kini && kini.waktu === data.waktu) tulisTtdKepsekTertunda(null);
+        tampilkanStatusTtdKepsek('');
+        if (currentTab === 'cetak-rapor' && currentUser === akun) {
+          renderCetakRapor(document.getElementById('main-content'));
+          lucide.createIcons();
+        }
+      } catch (err) {
+        console.warn('Simpan TTD kepala sekolah:', err);
+        tampilkanStatusTtdKepsek('TTD kepala sekolah belum terkirim ke database. Dicoba lagi otomatis.');
+        if (currentUser === akun) timerTtdKepsek = setTimeout(kirimTtdKepsekBersama, 30000);
+      } finally {
+        sedangKirimTtdKepsek = false;
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden && currentUser) kirimTtdKepsekBersama(); });
+
     // Notifikasi yang jelas terlihat (pojok atas tengah, di atas jendela TP).
     function tampilkanNotif(pesan, jenis = 'sukses', lama = 5000) {
       let wadah = document.getElementById('notif-wadah');
@@ -4807,7 +4941,7 @@
                 <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5">
                   <i data-lucide="stamp" class="w-4 h-4 text-blue-700"></i> Pengaturan Tanda Tangan Digital
                 </h4>
-                <p class="text-xs text-slate-500">Di browser ini, tanda tangan kepala sekolah dan stempel berlaku untuk seluruh kelas. Tanda tangan wali kelas berlaku hanya untuk kelas yang dipilih.</p>
+                <p class="text-xs text-slate-500">${GAS_WEB_APP_URL ? 'TTD kepala sekolah yang disimpan admin berlaku untuk semua kelas di semua perangkat. Stempel berlaku untuk seluruh kelas di browser ini.' : 'Di browser ini, tanda tangan kepala sekolah dan stempel berlaku untuk seluruh kelas.'} Tanda tangan wali kelas berlaku hanya untuk kelas yang dipilih.</p>
               </div>
               <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 bg-white px-3 py-1.5 rounded-lg border cursor-pointer">
                 <input type="checkbox" ${db.sekolah.useDigitalSign !== false ? 'checked' : ''} onchange="toggleUseDigitalSign(this.checked)" class="rounded text-blue-600">
@@ -4820,7 +4954,7 @@
               <div class="bg-white p-3.5 rounded-lg border border-slate-200 space-y-2.5">
                 <div class="flex items-center justify-between">
                   <span class="text-xs font-bold uppercase text-blue-900">1. Kepala Sekolah &amp; Stempel</span>
-                  ${db.sekolah.ttdKepsek ? `<button onclick="hapusTtdKepsek()" class="text-[11px] text-rose-600 hover:underline font-semibold">Hapus TTD</button>` : ''}
+                  ${db.sekolah.ttdKepsek && bolehAturTtdKepsek() ? `<button onclick="hapusTtdKepsek()" class="text-[11px] text-rose-600 hover:underline font-semibold">Hapus TTD</button>` : ''}
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <div>
@@ -4839,10 +4973,14 @@
                         ? `<img src="${db.sekolah.ttdKepsek}" class="max-h-14 object-contain" alt="Preview TTD Kepsek">`
                         : `<span class="text-[11px] text-slate-400">Belum ada TTD Kepsek</span>`}
                     </div>
+                    ${bolehAturTtdKepsek() ? `
                     <input type="file" id="upload-ttd-kepsek" accept="image/*" onchange="handleUploadTtd(event, 'kepsek')" class="hidden">
                     <button type="button" onclick="openImagePicker('upload-ttd-kepsek')" class="cursor-pointer inline-block px-2.5 py-1 bg-blue-700 hover:bg-blue-800 text-white rounded text-[11px] font-semibold">
                       Unggah TTD Kepsek
-                    </button>
+                    </button>` : ''}
+                    ${currentUser?.role === 'admin' && GAS_WEB_APP_URL && db.sekolah.ttdKepsek && ttdKepsekDimuat && ttdKepsekBersama?.isi !== db.sekolah.ttdKepsek && !ttdKepsekTertundaSaya() ? `
+                    <button type="button" onclick="tetapkanTtdKepsekBersama(db.sekolah.ttdKepsek)" class="block mx-auto mt-2 text-[11px] font-semibold text-blue-700 hover:underline">Simpan TTD ini ke database untuk semua kelas</button>` : ''}
+                    ${statusTtdKepsekBersama() ? `<p class="mt-1 text-[10px] leading-snug text-slate-500" data-status-ttd-kepsek role="status">${escHtml(statusTtdKepsekBersama())}</p>` : ''}
                   </div>
                   <div class="border border-dashed border-slate-300 rounded-lg p-2 text-center bg-slate-50">
                     <div class="h-14 flex items-center justify-center mb-1">
@@ -4859,7 +4997,7 @@
                     </div>
                   </div>
                 </div>
-                <div class="pt-1">
+                ${bolehAturTtdKepsek() ? `<div class="pt-1">
                   <div class="flex items-center justify-between text-[10px] text-slate-500 mb-1">
                     <span>Atau goreskan TTD Kepala Sekolah di sini:</span>
                     <div class="space-x-2">
@@ -4868,7 +5006,7 @@
                     </div>
                   </div>
                   <canvas id="pad-kepsek" width="320" height="72" class="w-full h-[90px] sm:h-[72px] bg-white border border-slate-300 rounded cursor-crosshair touch-none select-none" style="touch-action:none;-webkit-user-select:none;user-select:none;"></canvas>
-                </div>
+                </div>` : ''}
               </div>
 
               <!-- Kartu TTD Wali Kelas -->
@@ -5010,6 +5148,7 @@
 
     function simpanGambarTtd(kelas, target, gambar) {
       if (!bolehMenu('cetak-rapor') || !bolehKelasWalas(kelas)) return;
+      if (target === 'kepsek' && !bolehAturTtdKepsek()) { alert('TTD kepala sekolah diatur admin untuk semua kelas.'); return; }
       if (target === 'kepsek') db.sekolah.ttdKepsek = gambar;
       else if (target === 'stempel') db.sekolah.stempelSekolah = gambar;
       else if (target === 'walas') {
@@ -5020,6 +5159,8 @@
       } else return;
       if (gambar) db.sekolah.useDigitalSign = true;
       saveSekolahTtdLocal();
+      // Admin: TTD kepala sekolah juga disimpan ke database agar dipakai semua wali kelas.
+      if (target === 'kepsek' && currentUser?.role === 'admin' && GAS_WEB_APP_URL) tetapkanTtdKepsekBersama(gambar);
       if (currentTab === 'cetak-rapor') {
         renderCetakRapor(document.getElementById('main-content'));
         lucide.createIcons();
@@ -5027,6 +5168,7 @@
     }
 
     function hapusTtdKepsek() {
+      if (currentUser?.role === 'admin' && GAS_WEB_APP_URL && !confirm('Hapus tanda tangan kepala sekolah untuk semua kelas?')) return;
       simpanGambarTtd(selectedKelas, 'kepsek', '');
     }
 
