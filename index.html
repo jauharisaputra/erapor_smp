@@ -263,6 +263,7 @@
         <div>
           <h2 class="font-bold text-base leading-tight">e-Rapor SMP</h2>
           <span id="badge-semester" class="text-[11px] text-amber-300 font-medium">2026/2027 Ganjil</span>
+          <button type="button" onclick="gantiSemester()" class="ml-1 text-[10px] text-blue-200 underline hover:text-white" title="Buka semester lain">Ganti</button>
         </div>
       </div>
 
@@ -296,6 +297,10 @@
         </div>
       </header>
 
+      <div id="banner-semester" class="hidden no-print mx-6 mt-4 px-4 py-2.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm flex items-center justify-between gap-3">
+        <span id="banner-semester-teks"></span>
+        <button type="button" onclick="gantiSemester()" class="shrink-0 text-xs font-semibold underline">Ganti semester</button>
+      </div>
       <div id="main-content" class="p-6 flex-1 overflow-y-auto"></div>
 
       <details id="developer-profile-dashboard" class="no-print mx-5 mb-4 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -571,6 +576,95 @@
 
     let currentUser = null;
     let currentTab = 'dashboard';
+
+    // ==================== DATA PER SEMESTER ====================
+    // Baris lama di tab Nilai dan Walas (NIS tanpa penanda) adalah Semester Ganjil 2026/2027.
+    // Semester lain disimpan di tab yang sama dengan NIS bertanda, mis. "1434@2026/2027 Genap"
+    // (NIS ganda "1408#2" menjadi "1408#2@2026/2027 Genap"). TP guru di tab TP memakai penanda yang sama
+    // pada teacher_key. Apps Script mencocokkan baris dengan NIS (+ mapel) / guru+kelas+mapel, jadi baris
+    // Ganjil tidak pernah tertimpa dan Apps Script tidak perlu diubah. Akun, data siswa, biodata, TTD,
+    // dan pengaturan bersama (baris khusus) tetap satu untuk semua semester.
+    const SEMESTER_DASAR = '2026/2027 Ganjil';
+    const PEMISAH_SEMESTER = '@';
+    const POLA_PENANDA_SEMESTER = /^([\s\S]*)@(\d{4}\/\d{4}\s+(?:Ganjil|Genap))$/i;
+    // Semester yang datanya sedang ada di db.siswa / db.tpList (data saat halaman dibuka = semester dasar).
+    let semesterDataDimuat = SEMESTER_DASAR;
+    function semesterAktif() { const { tahun, semester } = getSemesterInfo(); return `${tahun} ${semester}`; }
+    function semesterDasarAktif() { return semesterAktif() === SEMESTER_DASAR; }
+    function pecahKunciSemester(kunci) {
+      const t = String(kunci ?? '').trim();
+      const m = t.match(POLA_PENANDA_SEMESTER);
+      return m ? { kunci: m[1].trim(), nis: m[1].trim(), semester: m[2].replace(/\s+/g, ' ') } : { kunci: t, nis: t, semester: SEMESTER_DASAR };
+    }
+    const pecahNisSemester = pecahKunciSemester;
+    function tandaiSemester(kunci, sem = semesterAktif()) {
+      const t = String(kunci ?? '').trim();
+      return sem === SEMESTER_DASAR || POLA_PENANDA_SEMESTER.test(t) ? t : t + PEMISAH_SEMESTER + sem;
+    }
+    function nisSimpanSemester(nis) { return tandaiSemester(nis); }
+    // Hanya baris semester aktif, dengan kunci (NIS / teacher_key) tanpa penanda semester.
+    function barisSemesterAktif(rows, kolom = 'nis', sem = semesterAktif()) {
+      return (Array.isArray(rows) ? rows : []).flatMap(r => {
+        const p = pecahKunciSemester(r && r[kolom]);
+        return p.semester === sem ? [{ ...r, [kolom]: p.kunci }] : [];
+      });
+    }
+    // Satu titik untuk semua penulisan per semester (dipanggil callGasPost): saveNilai/saveWalas memberi
+    // penanda pada NIS, saveTpScope pada teacher_key (kecuali baris khusus pengaturan bersama).
+    function payloadSemesterAktif(payload) {
+      if (!payload || semesterDasarAktif()) return payload;
+      if ((payload.action === 'saveNilai' || payload.action === 'saveWalas') && Array.isArray(payload.items)) {
+        return { ...payload, items: payload.items.map(it => ({ ...it, nis: nisSimpanSemester(it.nis) })) };
+      }
+      if (payload.action === 'saveTpScope' && String(payload.teacher_key || '').trim().toLowerCase() !== '__erapor__') {
+        return { ...payload, teacher_key: tandaiSemester(payload.teacher_key) };
+      }
+      return payload;
+    }
+    // Pindah semester: data semester lama disimpan ke kunci lokalnya, lalu isian per semester dikosongkan
+    // dan diganti cadangan lokal semester tujuan (sebelum dimuat dari Sheets), sehingga data semester lain
+    // tidak tampil atau ikut tersimpan meski Sheets gagal dimuat.
+    function siapkanDataSemester() {
+      const sem = semesterAktif();
+      if (semesterDataDimuat === sem) return;
+      saveDbLocal();
+      (db.siswa || []).forEach(s => {
+        ['nilaiMapel', 'absensi', 'ekskul', 'pkl', 'catatanWalas', 'kenaikan'].forEach(k => { delete s[k]; });
+        ensureSiswaDefaults(s);
+      });
+      db.tpList = [];
+      semesterDataDimuat = sem;
+      lastSavedDbJson = '';
+      loadDbLocal(['tpList', 'nilaiMapel', 'absensi', 'ekskul', 'catatanWalas', 'kenaikan']);
+    }
+    function tampilkanPenandaSemester() {
+      const sem = semesterAktif();
+      const badge = document.getElementById('badge-semester');
+      if (badge) badge.textContent = (currentUser && currentUser.semester) || sem;
+      const banner = document.getElementById('banner-semester');
+      if (!banner) return;
+      banner.classList.toggle('hidden', semesterDasarAktif());
+      const teks = document.getElementById('banner-semester-teks');
+      const [tahun, jenis] = sem.split(' ');
+      if (teks) teks.textContent = `Anda membuka Semester ${jenis} ${tahun}. Nilai, TP, absensi, ekskul, kenaikan kelas, dan catatan wali kelas di sini terpisah dari Semester Ganjil 2026/2027.`;
+    }
+    // Ganti semester = keluar lalu masuk lagi dengan semester lain, supaya semua data dimuat ulang.
+    function gantiSemester() {
+      if (!currentUser) return;
+      const pilih = document.getElementById('login-semester');
+      const sekarang = semesterAktif();
+      const lain = [...pilih.options].map(o => o.value).filter(v => v !== sekarang && v !== currentUser.semester);
+      const [tahun, jenis] = sekarang.split(' ');
+      const pasangan = `${tahun} ${jenis === 'Ganjil' ? 'Genap' : 'Ganjil'}`;
+      const tujuan = lain.includes(pasangan) ? pasangan : lain[0];
+      if (!tujuan || !confirm(`Ganti ke ${tujuan}?\nAnda akan keluar dan perlu masuk lagi (semester lain bisa dipilih di layar masuk). Perubahan yang belum disimpan di halaman ini tidak ikut.`)) return;
+      const username = currentUser.loginUsername || '';
+      logout();
+      pilih.value = tujuan;
+      const u = document.getElementById('login-user');
+      if (u && username) u.value = username;
+      document.getElementById('login-pass')?.focus();
+    }
     let selectedKelas = 'ALL';
 
     const PRESET_DATABASE_GURU = [
@@ -914,22 +1008,25 @@
         });
         const json = JSON.stringify({ v: 1, siswa, tpList: db.tpList, users: db.users });
         if (json === lastSavedDbJson) return;
-        localStorage.setItem(DB_LOCAL_KEY, json);
+        localStorage.setItem(kunciDbLokal(), json);
         lastSavedDbJson = json;
       } catch (e) { console.warn("Gagal menyimpan data lokal:", e); }
     }
 
+    // Semester dasar memakai kunci lama; semester lain kunci sendiri (data per semester tidak bercampur).
+    function kunciDbLokal() {
+      return semesterDataDimuat === SEMESTER_DASAR ? DB_LOCAL_KEY : DB_LOCAL_KEY + '::' + semesterDataDimuat;
+    }
+
     function loadDbLocal(onlyFields) {
       try {
-        const raw = localStorage.getItem(DB_LOCAL_KEY);
+        const raw = localStorage.getItem(kunciDbLokal());
         if (!raw) return;
         const saved = JSON.parse(raw);
         if (!saved || typeof saved !== 'object') return;
         const want = f => !onlyFields || onlyFields.includes(f);
-        if (!onlyFields) {
-          if (Array.isArray(saved.tpList)) db.tpList = saved.tpList.filter(t => !adalahBarisKhusus(t)).map(t => ({ ...t, mapel: am(t.mapel) }));
-          if (Array.isArray(saved.users) && saved.users.length) db.users = saved.users;
-        }
+        if (want('tpList') && Array.isArray(saved.tpList)) db.tpList = saved.tpList.filter(t => !adalahBarisKhusus(t)).map(t => ({ ...t, mapel: am(t.mapel) }));
+        if (!onlyFields && Array.isArray(saved.users) && saved.users.length) db.users = saved.users;
         const map = saved.siswa || {};
         db.siswa.forEach(s => {
           const x = map[s.nis];
@@ -1164,7 +1261,7 @@
       const res = await fetch(GAS_WEB_APP_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payloadSemesterAktif(payload))
       });
       return await res.json();
     }
@@ -1303,6 +1400,9 @@
       if (syncSedangJalan || sedangSimpanNilai) return false;
       syncSedangJalan = true;
       let sukses = false;
+      // Semester yang dimuat sinkron ini; migrasi data lokal hanya bila data di memori milik semester yang sama.
+      const semSync = semesterAktif();
+      const lokalSemesterSama = semesterDataDimuat === semSync;
       // Salinan data lokal: data yang belum ada di Sheets tidak boleh hilang (akan dimigrasikan ke Sheets).
       const lokalSiswa = {};
       db.siswa.forEach(x => { lokalSiswa[x.nis] = { ...x, nilaiMapel: nilaiTanpaDraf(x) }; });
@@ -1311,6 +1411,8 @@
         setSyncBadge('loading', 'Memuat dari Google Sheets...');
         const res = await fetch(`${GAS_WEB_APP_URL}?action=getAll`);
         const json = await res.json();
+        // Semester berganti (login) selama memuat: buang hasil ini, sinkron semester baru menyusul.
+        if (semesterAktif() !== semSync || semesterDataDimuat !== semSync) return false;
         const kelasSheet = ((json && json.data && json.data.siswa) || []).map(r => String(r.kelas || '').trim().toUpperCase());
         const cocokSmp = kelasSheet.filter(k => /^(VII|VIII|IX)(\b|[ .\-_]|$)/.test(k)).length;
         if (json.status === 'ok' && json.data && kelasSheet.length > 0 && cocokSmp < kelasSheet.length * 0.5) {
@@ -1360,7 +1462,7 @@
           }));
           barisKhususTp = semuaBarisTp.filter(adalahBarisKhusus);
           barisKhususDimuat = true;
-          const barisTpGuru = (json.data.tpList || []).filter(t => !String(t.mapel || '').startsWith(AWALAN_BARIS_KHUSUS));
+          const barisTpGuru = barisSemesterAktif((json.data.tpList || []).filter(t => !String(t.mapel || '').startsWith(AWALAN_BARIS_KHUSUS)), 'teacher_key', semSync);
           if (barisTpGuru.length > 0) {
             db.tpList = barisTpGuru.map(t => ({
               id: String(t.id_tp),
@@ -1371,8 +1473,8 @@
             }));
           }
           if (json.data.siswa && json.data.siswa.length > 0) {
-            const nilaiRows = json.data.nilai || [];
-            const walasRows = json.data.walas || [];
+            const nilaiRows = barisSemesterAktif(json.data.nilai, 'nis', semSync);
+            const walasRows = barisSemesterAktif(json.data.walas, 'nis', semSync);
             db.siswa = json.data.siswa.map(row => {
               const nisStr = String(row.nis).trim();
               const s = buildSiswaFromSource({
@@ -1420,11 +1522,11 @@
             });
           }
           // ---- Migrasi data lokal yang belum ada di Sheets (mis. nilai yang diisi saat masih mode lokal) ----
-          const nilaiAda = new Set((json.data.nilai || []).map(n => String(n.nis).trim() + '||' + String(n.mapel).trim()));
-          const walasAda = new Set((json.data.walas || []).map(w => String(w.nis).trim()));
+          const nilaiAda = new Set(barisSemesterAktif(json.data.nilai, 'nis', semSync).map(n => String(n.nis).trim() + '||' + String(n.mapel).trim()));
+          const walasAda = new Set(barisSemesterAktif(json.data.walas, 'nis', semSync).map(w => String(w.nis).trim()));
           const upNilai = [], upWalas = [];
           db.siswa.forEach(s => {
-            const lo = lokalSiswa[s.nis];
+            const lo = lokalSemesterSama ? lokalSiswa[s.nis] : null;
             if (!lo) return;
             const mapelSmp = new Set(getMapelForContext(`${s.kelas || ""} ${s.jurusan || ""}`));
             Object.keys(lo.nilaiMapel || {}).forEach(mapel => {
@@ -1455,7 +1557,7 @@
           // TP buatan guru yang lingkupnya (guru+kelas+mapel) belum ada di Sheets
           const scopeSheets = new Set(db.tpList.filter(t => t.teacherKey).map(t => `${t.teacherKey}|${t.kelas || ''}|${t.mapel}`.toLowerCase()));
           const scopeBaru = {};
-          lokalTp.filter(t => t.teacherKey).forEach(t => {
+          (lokalSemesterSama ? lokalTp : []).filter(t => t.teacherKey).forEach(t => {
             const k = `${t.teacherKey}|${t.kelas || ''}|${t.mapel}`.toLowerCase();
             if (scopeSheets.has(k)) return;
             (scopeBaru[k] = scopeBaru[k] || []).push(t);
@@ -1595,9 +1697,12 @@
 
       currentUser.loginUsername = username;
       currentUser.idPenilaian = await idAkunPenilaian(username);
+      // Tunggu sinkron yang masih berjalan (mis. saat halaman dibuka), lalu siapkan data semester terpilih.
+      for (let i = 0; i < 120 && syncSedangJalan; i++) await new Promise(r => setTimeout(r, 250));
+      siapkanDataSemester();
       document.getElementById('user-name').textContent = currentUser.nama;
       document.getElementById('user-role-label').textContent = currentUser.roleLabel;
-      document.getElementById('badge-semester').textContent = currentUser.semester;
+      tampilkanPenandaSemester();
 
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('app-screen').classList.remove('hidden');
@@ -1976,7 +2081,7 @@
       const tersimpanLokal = penilaianConfigMap[scope];
       if (!tersimpanLokal || (tersimpanLokal.belumDiatur && !tersimpanLokal.revisi)) {
         const kunciLama = `${getActiveTeacherKey()}__${kodeKelas}__${String(mapel).toLowerCase()}`;
-        const lokalLama = penilaianConfigMap[kunciLama];
+        const lokalLama = semesterDasarAktif() ? penilaianConfigMap[kunciLama] : undefined;
         const nilaiLama = data.filter(v => !v.pengaturanGuru && (nilaiAkhirTerisi(v) || v.kktp));
         const tp = tpTeksScope(getActiveTeacherKey(), mapel, kodeKelas);
         const adaRiwayat = lokalLama || nilaiLama.length || data.some(v => nilaiAkhirTerisi(v)) ||
