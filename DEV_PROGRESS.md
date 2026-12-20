@@ -28,3 +28,11 @@
 - Mapel tambahan memakai kunci `mapel:<kelas>:<nama>` (seperti SMK) sebagai nama mapel di tab Nilai/TP; nama tampil lewat `namaTampilMapel`, nama lama/alias lewat `namaMapelDikenal` (Ampu, impor nilai). Dipakai di Input Nilai, Leger, Progres, Nilai Belum Diisi, Atur Pengampu, Impor Data Master, dan cetak rapor (`labelMapelCetak`; nama yang diubah admin mengalahkan nama Agama otomatis). Judul kelompok rapor "Pilihan & Bahasa Mandarin" / "Layanan Bimbingan dan Konseling" mengikuti nama mapelnya; tanpa pengaturan teks dan cetak rapor sama persis (dibandingkan dengan smp-render).
 - Tidak diporting: form **Rentang Nilai** (batas adaptif/produktif) yang ada di halaman yang sama di SMK, karena itu fitur terpisah khusus SMK; juga penyaring mapel yang tidak diajarkan (khusus TKJ).
 - Uji: `node tests/kelola-mapel.mjs index.html`.
+
+### Akun Guru: simpan diperiksa ke Google Sheets
+- Port dari SMK PR #26. Simpan Edit Akun mengirim `updateUser` (cadangan `addUser` hanya bila username tidak diganti), lalu memuat ulang dari Sheets dan membandingkan baris akun (nama, role, ampu; password hanya dibandingkan bila server mengirimnya, nilainya tidak pernah ditampilkan). Hasil: "Tersimpan ke Google Sheets" + nama di database, atau "BELUM tersimpan" dengan alasan (nama di Sheets, baris ganda, akun tidak ditemukan, pesan server); modal tetap terbuka dengan kotak status merah. Hapus akun juga diperiksa ulang ("BELUM terhapus" bila baris masih ada).
+- Sinkron Sheets tidak lagi menimpa akun dengan salinan di browser (`getEditedUsersLocal`/`getDeletedUsernamesLocal`); salinan lama `erapor_smp_edited_users_v1` / `erapor_smp_deleted_users_v1` (yang juga berisi password) dihapus setelah sinkron berhasil (`hapusOverrideAkunLokal`). Mode lokal tanpa URL Apps Script tetap menyimpan di browser seperti sebelumnya (`applyLocalUserOverridesToDb` saat aplikasi dibuka).
+- Tambahan SMP: pemeriksaan menunggu sinkron otomatis yang sedang berjalan selesai (`muatUlangAkunDariSheets`) agar tidak keliru melapor "tidak bisa dimuat ulang".
+- Tidak diporting: catatan gelar "Menu lain menampilkan ..." (SMK `namaTampilGuru`), karena SMP tidak punya nama tampilan terpisah; daftar Akun Guru SMP sudah memakai nama dari Sheets.
+- Ganti Password (menu pengguna) tidak diubah, sama seperti SMK.
+- Uji: `node tests/akun-guru-sheets.mjs index.html` (node:vm, tanpa paket).

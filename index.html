@@ -552,11 +552,13 @@
           </div>
         </div>
 
+        <p id="edit-user-status" role="status" class="hidden text-xs rounded-lg px-3 py-2"></p>
+
         <div class="border-t pt-3 mt-4 flex justify-end gap-2">
           <button type="button" onclick="closeModalEditUser()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">
             Batal
           </button>
-          <button type="submit" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
+          <button type="submit" id="edit-user-submit" class="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5">
             <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Perubahan
           </button>
         </div>
@@ -1106,7 +1108,26 @@
         .filter(u => !deletedSet.has(String(u.username || "").trim().toLowerCase()));
     }
 
+    // Hanya untuk mode lokal (tanpa Google Sheets). Saat terhubung, akun selalu dari Sheets.
     applyLocalUserOverridesToDb();
+
+    function hapusOverrideAkunLokal() {
+      try {
+        localStorage.removeItem(EDITED_USERS_STORAGE_KEY);
+        localStorage.removeItem(DELETED_USERS_STORAGE_KEY);
+      } catch (e) {}
+    }
+
+    function barisAkunSheets(username) {
+      const kunci = String(username || "").trim().toLowerCase();
+      return db.users.filter(u => String(u.username || "").trim().toLowerCase() === kunci);
+    }
+
+    // Muat ulang dari Sheets untuk memeriksa hasil simpan; tunggu sinkron yang sedang berjalan selesai dulu.
+    async function muatUlangAkunDariSheets() {
+      for (let i = 0; i < 100 && (syncSedangJalan || sedangSimpanNilai); i++) await new Promise(r => setTimeout(r, 200));
+      return await syncFromGoogleSheets();
+    }
 
     const SEKOLAH_TTD_STORAGE_KEY = 'erapor_smp_sekolah_ttd_v1';
 
@@ -1416,21 +1437,18 @@
         if (json.status === 'ok' && json.data) {
           gasValid = true;
           if (json.data.users && json.data.users.length > 0) {
-            const deletedSet = new Set(getDeletedUsernamesLocal().map(x => x.toLowerCase()));
-            const editedMap = getEditedUsersLocal();
+            // Data akun selalu dari Google Sheets. Perubahan Akun Guru lama yang hanya tersimpan di browser
+            // tidak lagi menimpa data Sheets, supaya yang tampil sama dengan yang dipakai cetak rapor.
             db.users = json.data.users
-              .map(u => {
-                const base = {
-                  username: String(u.username || "").replace(/^'+/, "").trim(),
-                  password: String(u.password || "").trim(),
-                  nama: String(u.nama || "").trim(),
-                  role: String(u.role || "").trim().toLowerCase(),
-                  ampu: String(u.ampu || "").trim()
-                };
-                const key = base.username.toLowerCase();
-                return editedMap[key] ? { ...base, ...editedMap[key] } : base;
-              })
-              .filter(u => u.username && !deletedSet.has(u.username.toLowerCase()));
+              .map(u => ({
+                username: String(u.username || "").replace(/^'+/, "").trim(),
+                password: String(u.password || "").trim(),
+                nama: String(u.nama || "").trim(),
+                role: String(u.role || "").trim().toLowerCase(),
+                ampu: String(u.ampu || "").trim()
+              }))
+              .filter(u => u.username);
+            hapusOverrideAkunLokal();
           }
           const semuaBarisTp = (json.data.tpList || []).map(t => ({
             id: String(t.id_tp),
@@ -6513,12 +6531,36 @@
       document.getElementById('edit-user-username').value = u.username || "";
       document.getElementById('edit-user-password').value = u.password || "";
       document.getElementById('edit-user-ampu').value = u.ampu || "";
+      tampilkanStatusEditAkun('', '');
       document.getElementById('modal-edit-user').classList.remove('hidden');
       lucide.createIcons();
     }
 
     function closeModalEditUser() {
       document.getElementById('modal-edit-user').classList.add('hidden');
+    }
+
+    function tampilkanStatusEditAkun(jenis, pesan) {
+      const el = document.getElementById('edit-user-status');
+      if (!el) return;
+      el.textContent = pesan || '';
+      const warna = {
+        proses: 'bg-amber-50 text-amber-800 border border-amber-200',
+        gagal: 'bg-rose-50 text-rose-800 border border-rose-200',
+        ok: 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+      }[jenis] || '';
+      el.className = `${pesan ? '' : 'hidden '}text-xs rounded-lg px-3 py-2 ${warna}`;
+    }
+
+    // Bandingkan baris akun di Sheets (sesudah dimuat ulang) dengan isian form. Password tidak ditampilkan.
+    function bedaAkunSheets(baris, isian) {
+      const beda = [];
+      if (String(baris.nama || "") !== isian.nama) beda.push(`Nama di Sheets: "${baris.nama || '-'}"`);
+      if (String(baris.role || "") !== isian.role) beda.push(`Role di Sheets: ${baris.role || '-'}`);
+      if (String(baris.ampu || "") !== isian.ampu) beda.push(`Ampu di Sheets: "${baris.ampu || '-'}"`);
+      // Sebagian Code.gs tidak mengirim password lewat getAll; bandingkan hanya bila ada.
+      if (baris.password && String(baris.password) !== isian.password) beda.push('Password di Sheets berbeda');
+      return beda;
     }
 
     async function submitEditUser(event) {
@@ -6544,36 +6586,65 @@
       }
 
       const updatedObj = { username, password, nama, role, ampu };
-      if (idx >= 0 && idx < db.users.length) {
-        db.users[idx] = updatedObj;
-      }
-      saveEditedUserLocal(oldUsername, updatedObj);
 
-      if (GAS_WEB_APP_URL) {
-        setSyncBadge('loading', 'Memperbarui Akun di Sheets...');
-        try {
-          const res = await callGasPost({
-            action: "updateUser",
-            old_username: oldUsername,
-            ...updatedObj
-          });
-          if (res && res.status === "ok") {
-            setSyncBadge('online', 'Akun Diperbarui');
-          } else {
-            // Fallback ke addUser jika Code.gs belum memakai action updateUser
-            await callGasPost({ action: "addUser", ...updatedObj });
-            setSyncBadge('online', 'Akun Disimpan');
+      if (!GAS_WEB_APP_URL) {
+        if (idx >= 0 && idx < db.users.length) db.users[idx] = updatedObj;
+        saveEditedUserLocal(oldUsername, updatedObj);
+        closeModalEditUser();
+        renderAkunGuru(document.getElementById('main-content'));
+        lucide.createIcons();
+        alert(`Data akun "${nama}" disimpan di browser ini saja, karena aplikasi belum terhubung ke Google Sheets.`);
+        return;
+      }
+
+      const tombol = document.getElementById('edit-user-submit');
+      if (tombol) tombol.disabled = true;
+      tampilkanStatusEditAkun('proses', 'Menyimpan ke Google Sheets...');
+      setSyncBadge('loading', 'Memperbarui Akun di Sheets...');
+
+      let pesanServer = '';
+      try {
+        const res = await callGasPost({ action: "updateUser", old_username: oldUsername, ...updatedObj });
+        if (!res || res.status !== "ok") {
+          pesanServer = (res && res.message) || 'Server tidak menjawab "ok".';
+          // Code.gs lama mungkin belum mengenal updateUser. addUser hanya dicoba bila username tidak berubah;
+          // hasilnya tetap diperiksa di bawah.
+          if (oldUsername.toLowerCase() === username.toLowerCase()) {
+            const res2 = await callGasPost({ action: "addUser", ...updatedObj });
+            if (res2 && res2.status === "ok") pesanServer = '';
+            else pesanServer = (res2 && res2.message) || pesanServer;
           }
-        } catch (err) {
-          console.warn("updateUser sync fallback:", err);
-          setSyncBadge('local', 'Diperbarui di Lokal');
         }
+      } catch (err) {
+        console.warn("updateUser:", err);
+        pesanServer = err.message || String(err);
       }
 
-      closeModalEditUser();
-      renderAkunGuru(document.getElementById('main-content'));
+      // Periksa isi Sheets yang sebenarnya, bukan salinan di browser.
+      tampilkanStatusEditAkun('proses', 'Memeriksa hasil di Google Sheets...');
+      const termuat = await muatUlangAkunDariSheets();
+      if (tombol) tombol.disabled = false;
+      const baris = termuat ? barisAkunSheets(username) : [];
+      const beda = baris.length === 1 ? bedaAkunSheets(baris[0], updatedObj) : [];
+      if (currentTab === 'akun-guru') renderAkunGuru(document.getElementById('main-content'));
       lucide.createIcons();
-      alert(`Data akun "${nama}" berhasil diperbarui!`);
+
+      if (termuat && baris.length === 1 && beda.length === 0) {
+        setSyncBadge('online', 'Akun Tersimpan di Sheets');
+        closeModalEditUser();
+        alert(`Tersimpan ke Google Sheets.\nNama di database: ${baris[0].nama}\nRapor dan menu lain memakai nama ini setelah dimuat ulang.`);
+        return;
+      }
+
+      let alasan;
+      if (!termuat) alasan = 'Data dari Google Sheets tidak bisa dimuat ulang untuk diperiksa.';
+      else if (baris.length === 0) alasan = `Akun dengan username "${username}" tidak ditemukan di Sheets.`;
+      else if (baris.length > 1) alasan = `Ada ${baris.length} baris dengan username "${username}" di tab Users. Hapus baris yang ganda di Sheets.`;
+      else alasan = beda.join('. ') + '.';
+      if (pesanServer) alasan += ` Pesan server: ${pesanServer}`;
+      setSyncBadge('local', 'Akun BELUM Tersimpan');
+      tampilkanStatusEditAkun('gagal', `Belum tersimpan ke Google Sheets. ${alasan}`);
+      alert(`Perubahan akun "${nama}" BELUM tersimpan ke Google Sheets.\n\n${alasan}\n\nCoba Simpan lagi, atau ubah langsung di tab Users.`);
     }
 
     async function hapusAkunGuru(idx) {
@@ -6591,31 +6662,36 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
         return;
       }
 
-      const deletedUser = db.users.splice(idx, 1)[0];
-      if (deletedUser && deletedUser.username) {
-        addDeletedUsernameLocal(deletedUser.username);
+      if (!GAS_WEB_APP_URL) {
+        const deletedUser = db.users.splice(idx, 1)[0];
+        if (deletedUser && deletedUser.username) addDeletedUsernameLocal(deletedUser.username);
+        renderAkunGuru(document.getElementById('main-content'));
+        lucide.createIcons();
+        return;
       }
 
-      if (GAS_WEB_APP_URL && deletedUser) {
-        setSyncBadge('loading', 'Menghapus Akun dari Sheets...');
-        try {
-          const res = await callGasPost({
-            action: "deleteUser",
-            username: deletedUser.username
-          });
-          if (res && res.status === "ok") {
-            setSyncBadge('online', `${db.users.length} Akun Tersimpan`);
-          } else {
-            setSyncBadge('local', 'Dihapus di Lokal (Cek Code.gs)');
-          }
-        } catch (err) {
-          console.warn("deleteUser sync:", err);
-          setSyncBadge('local', 'Dihapus di Lokal');
-        }
+      setSyncBadge('loading', 'Menghapus Akun dari Sheets...');
+      let pesanServer = '';
+      try {
+        const res = await callGasPost({ action: "deleteUser", username: u.username });
+        if (!res || res.status !== "ok") pesanServer = (res && res.message) || 'Server tidak menjawab "ok".';
+      } catch (err) {
+        console.warn("deleteUser:", err);
+        pesanServer = err.message || String(err);
       }
 
-      renderAkunGuru(document.getElementById('main-content'));
+      const termuat = await muatUlangAkunDariSheets();
+      const sisa = termuat ? barisAkunSheets(u.username).length : -1;
+      if (currentTab === 'akun-guru') renderAkunGuru(document.getElementById('main-content'));
       lucide.createIcons();
+      if (termuat && sisa === 0) {
+        setSyncBadge('online', `${db.users.length} Akun Tersimpan`);
+        return;
+      }
+      setSyncBadge('local', 'Akun BELUM Terhapus');
+      const alasan = !termuat ? 'Data dari Google Sheets tidak bisa dimuat ulang untuk diperiksa.'
+        : `Akun "${u.username}" masih ada di tab Users.`;
+      alert(`Akun "${u.nama}" BELUM terhapus dari Google Sheets.\n\n${alasan}${pesanServer ? `\nPesan server: ${pesanServer}` : ''}`);
     }
 
     async function prosesBatchImportGuru(daftarBaru, sumberLabel) {
