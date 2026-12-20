@@ -77,7 +77,7 @@ let itemsTersimpan;
   check(!(nilaiSiswa(ev, '7003') > 0) && !ev(`drafNilai[getScopeKey('VIII A','Matematika')]?.['7003']`), 'Kosongkan: kembali tanpa nilai');
   ketik(app, '7003', '90');
   const r = ev(`buildSingleRaporHtml(db.siswa.find(s => s.nis === '7001'))`);
-  check(/Matematika<\/td>\s*<td[^>]*>88<\/td>/.test(r) && /Deskripsi tersimpan 7001/.test(r), 'Rapor memakai nilai langsung 88 dengan deskripsi tersimpan');
+  check(/Matematika<\/td>\s*<td[^>]*>80<\/td>/.test(r) && /Deskripsi tersimpan 7001/.test(r), 'Sebelum disimpan, rapor tetap mencetak nilai tersimpan 80 (draf tidak dicetak)');
   // Template Excel
   let tulis;
   app.win.XLSX.writeFile = (wb, nama) => { tulis = { wb, nama }; };
@@ -95,6 +95,8 @@ let itemsTersimpan;
   check(it['7001']?.deskripsi === 'Deskripsi tersimpan 7001.', 'saveNilai: deskripsi tersimpan dipertahankan');
   check(cfgSimpan && cfgSimpan.inputLangsung === true, 'saveNilai: pengaturan guru menyimpan inputLangsung');
   check(ev(`Object.keys(drafNilai).length`) === 0, 'Setelah simpan: draf kosong');
+  const r2 = ev(`buildSingleRaporHtml(db.siswa.find(s => s.nis === '7001'))`);
+  check(/Matematika<\/td>\s*<td[^>]*>88<\/td>/.test(r2) && /Deskripsi tersimpan 7001/.test(r2), 'Setelah disimpan, rapor memakai nilai langsung 88 dengan deskripsi tersimpan');
   check(app.galat.length === 0, 'Tanpa galat jsdom (1)');
   app.dom.window.close();
 }

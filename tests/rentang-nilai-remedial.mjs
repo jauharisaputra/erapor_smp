@@ -128,7 +128,7 @@ let itemsTersimpan;
   const d1 = ev(`JSON.stringify(db.siswa.find(s => s.nis === '7001').nilaiMapel['Matematika'])`);
   check(/"nilai":72/.test(d1) && /"nilaiAwal":60/.test(d1) && /"nilaiPerbaikan":72/.test(d1), 'Perbaikan 72 berlaku, nilai awal 60 tercatat');
   check(/Nilai rapor memakai nilai perbaikan 72/.test(doc.querySelector('[data-remedial="7001"]').textContent), 'Kotak remedial menunjukkan perbaikan berlaku');
-  check(selNilai(rapor(ev, '7001'), MTK) === '72', 'Rapor mencetak nilai perbaikan 72');
+  check(selNilai(rapor(ev, '7001'), MTK) === 'Perlu remedial', 'Sebelum disimpan, rapor tetap mencetak status nilai tersimpan (draf tidak dicetak)');
   check(ev(`!!drafNilai[getScopeKey('VIII A', 'Matematika')]?.['7001']`), 'Perbaikan masuk draf (belum tersimpan)');
   ev(`updateNilaiPerbaikan('7002', '94')`);
   await ev(`simpanNilaiKeServer()`);
@@ -138,12 +138,13 @@ let itemsTersimpan;
   const k1 = it1 && JSON.parse(it1.komponen_json), k3 = it3 && JSON.parse(it3.komponen_json);
   check(it1 && it1.nilai_akhir === 72 && k1.nilaiAwal === 60 && k1.nilaiPerbaikan === 72, 'saveNilai: nilai_akhir 72, komponen_json menyimpan nilai awal & perbaikan');
   check(it3 && it3.nilai_akhir === 80 && !('nilaiAwal' in k3) && !('nilaiPerbaikan' in k3), 'saveNilai: siswa tanpa perbaikan tidak mendapat kolom baru');
+  check(selNilai(rapor(ev, '7001'), MTK) === '72', 'Setelah disimpan, rapor mencetak nilai perbaikan 72');
   check(k3 && !('inputLangsung' in Object.values(k3.pengaturanGuru)[0].config), 'saveNilai: pengaturan guru mode komponen tanpa kolom inputLangsung (sama seperti sebelumnya)');
   // Mengubah nilai komponen menghapus perbaikan lama.
   ev(`updateKomponenAsesmen('7001', 's', 0, 62)`);
   const d2 = ev(`JSON.stringify(db.siswa.find(s => s.nis === '7001').nilaiMapel['Matematika'])`);
   check(/"nilai":61/.test(d2) && !/nilaiPerbaikan/.test(d2) && !/nilaiAwal/.test(d2), 'Ubah nilai TP: perbaikan lama dihapus, nilai awal baru 61');
-  check(selNilai(rapor(ev, '7001'), MTK) === 'Perlu remedial', 'Rapor kembali Perlu remedial sampai perbaikan baru diisi');
+  check(selNilai(rapor(ev, '7001'), MTK) === '72', 'Perubahan yang belum disimpan tidak dicetak: rapor tetap 72');
   check(app.galat.length === 0, 'Tanpa galat jsdom (3)');
   app.dom.window.close();
 }
