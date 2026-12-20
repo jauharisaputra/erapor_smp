@@ -201,3 +201,8 @@ Catatan pengembangan per fitur. Fitur yang diporting dari e-Rapor SMK menyebut p
 - **Arsip daftar kelas**: admin menekan **Simpan Arsip <semester aktif>**; NIS, NISN, nama, kelas siswa disimpan sebagai baris khusus tab TP lewat `simpanBarisKhusus('__erapor_arsip_semester_v1__', '<semester>', data)` (bukan addTP; helper memecah per 40.000 karakter). Menyimpan lagi mengganti arsip semester itu. Hanya arsip dari akun admin yang dipakai. Unduhan semester lama memakai kelas dari arsip; tanpa arsip memakai kelas di data siswa sekarang (tertulis di lembar Info).
 - Pilihan semester di layar login bertambah otomatis tiap tahun ajaran (mulai Juli), dari 2026/2027. Ganjil 2026/2027 tetap pilihan bawaan.
 - Uji: `node tests/riwayat-database.mjs index.html` (perlu jsdom dan xlsx).
+
+## Perbaikan: arsip semester tidak terbaca (huruf besar dari Apps Script)
+- Uji pertama di database asli (21 Des 2026): Apps Script menyimpan kolom kelas tab TP dalam huruf besar, jadi arsip `__erapor_arsip_semester_v1__` tersimpan dengan kelas `2026/2027 GANJIL` dan tidak cocok dengan `2026/2027 Ganjil`.
+- Kunci baris khusus kini dibandingkan dalam huruf besar (`kunciBarisKhusus`), nama semester dibakukan (`kanonSemester`) saat membaca arsip dan penanda semester pada NIS/teacher_key (teacher_key bisa tersimpan huruf kecil, mis. `budi@2026/2027 genap`).
+- Server tiruan di `tests/riwayat-database.mjs` dan `tests/semester-terpisah.mjs` kini meniru Apps Script asli (kelas huruf besar, teacher_key huruf kecil); keduanya gagal pada kode lama dan lulus setelah perbaikan.

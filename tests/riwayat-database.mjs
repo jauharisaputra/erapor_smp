@@ -55,8 +55,11 @@ function gas(body) {
     case 'login': { const u = users.find(u => u.username === body.username); return u ? { status: 'ok', user: { ...u, password: undefined } } : { status: 'error', message: 'x' }; }
     case 'getAll': return { status: 'ok', data: { users, siswa, tpList: db.tp, nilai: db.nilai, walas: db.walas } };
     case 'saveTpScope': {
-      const sama = t => t.teacher_key === body.teacher_key && t.kelas === body.kelas && t.mapel === body.mapel;
-      db.tp = db.tp.filter(t => !sama(t)).concat(body.items.map((teks, i) => ({ id_tp: 'TP' + (i + 1), mapel: body.mapel, deskripsi_tp: teks, teacher_key: body.teacher_key, kelas: body.kelas })));
+      // Seperti Apps Script asli: kolom kelas disimpan huruf besar, teacher_key huruf kecil
+      // (terlihat di database: arsip semester tersimpan dengan kelas "2026/2027 GANJIL").
+      const kelas = String(body.kelas || '').toUpperCase(), guru = String(body.teacher_key || '').toLowerCase();
+      const sama = t => t.teacher_key === guru && t.kelas === kelas && t.mapel === body.mapel;
+      db.tp = db.tp.filter(t => !sama(t)).concat(body.items.map((teks, i) => ({ id_tp: 'TP' + (i + 1), mapel: body.mapel, deskripsi_tp: teks, teacher_key: guru, kelas })));
       return { status: 'ok' };
     }
     case 'saveNilai': case 'saveWalas': throw new Error('Menu riwayat tidak boleh menyimpan nilai');
@@ -230,7 +233,7 @@ siswa = [
   await d.ev(`simpanBarisKhusus(MAPEL_ARSIP_SEMESTER, '2027/2028 Ganjil', dataArsipSemester('2027/2028 Ganjil',
     Array.from({ length: 900 }, (_, i) => ({ nis: String(5000 + i), nisn: '00' + i, nama: 'SISWA NOMOR ' + i + ' DENGAN NAMA YANG PANJANG SEKALI', kelas: 'VII A' })),
     'jauhari.saputra', '2027-07-20T00:00:00Z'))`);
-  const baris = db.tp.filter(t => t.mapel === ARSIP && t.kelas === '2027/2028 Ganjil');
+  const baris = db.tp.filter(t => t.mapel === ARSIP && t.kelas === '2027/2028 GANJIL');
   const r = d.ev(`(() => { const b = ${JSON.stringify(baris)}; const u = [{ username: 'jauhari.saputra', role: 'admin' }];
     const utuh = bacaArsipSemester(b, u).get('2027/2028 Ganjil'); const kurang = bacaArsipSemester(b.slice(1), u).get('2027/2028 Ganjil');
     return { jumlah: utuh?.siswa.length, akhir: utuh?.siswa.at(-1).nis, kurang: !!kurang }; })()`);
