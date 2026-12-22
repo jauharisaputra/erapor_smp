@@ -10010,5 +10010,525 @@ Gunakan opsi ini jika akun duplikat atau guru sudah tidak aktif.`)) {
     if (GAS_WEB_APP_URL) { syncFromGoogleSheets(); } else { setSyncBadge('local', 'Mode Lokal'); }
     lucide.createIcons();
   </script>
+  <!-- PANDUAN_ERAPOR_V1: arahan singkat dan sorotan tombol saat guru aktif di menu tertentu.
+       Hanya tampilan: tidak menyimpan nilai, tidak memanggil Apps Script, dan tidak ikut tercetak.
+       Pilihan pengguna (matikan / sembunyikan arahan tertentu) disimpan di localStorage perangkat ini. -->
+  <style>
+    #panduan-kartu { position: fixed; right: 20px; bottom: 20px; width: 340px; max-width: calc(100vw - 24px); z-index: 45;
+      background: #fff; border: 1px solid #e2e8f0; border-left: 5px solid #2563eb; border-radius: 14px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, .18); font-size: 13px; line-height: 1.45; color: #0f172a; }
+    #panduan-kartu[data-jenis="peringatan"] { border-left-color: #f59e0b; }
+    #panduan-kartu[data-jenis="sukses"] { border-left-color: #10b981; }
+    #panduan-kartu .pd-kepala { display: flex; align-items: flex-start; gap: 8px; padding: 12px 12px 4px 14px; }
+    #panduan-kartu .pd-label { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #2563eb; }
+    #panduan-kartu[data-jenis="peringatan"] .pd-label { color: #b45309; }
+    #panduan-kartu[data-jenis="sukses"] .pd-label { color: #047857; }
+    #panduan-kartu .pd-judul { font-weight: 700; font-size: 14px; margin-top: 1px; }
+    #panduan-kartu .pd-tutup { margin-left: auto; border: 0; background: transparent; color: #64748b; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; border-radius: 6px; }
+    #panduan-kartu .pd-tutup:hover { background: #f1f5f9; }
+    #panduan-kartu .pd-isi { padding: 2px 14px 4px; color: #334155; }
+    #panduan-kartu .pd-isi ol { margin: 4px 0 0; padding-left: 18px; list-style: decimal; }
+    #panduan-kartu .pd-isi li { margin: 2px 0; }
+    #panduan-kartu .pd-isi b { color: #0f172a; }
+    #panduan-kartu .pd-aksi { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 4px; }
+    #panduan-kartu .pd-aksi button { border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; }
+    #panduan-kartu .pd-aksi button.pd-utama { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    #panduan-kartu .pd-kaki { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding: 6px 14px 10px; font-size: 11px; }
+    #panduan-kartu .pd-kaki button { border: 0; background: transparent; color: #64748b; text-decoration: underline; cursor: pointer; padding: 0; font-size: 11px; }
+    #panduan-tombol { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid #bfdbfe; background: #eff6ff; color: #1e3a8a; cursor: pointer; }
+    #panduan-tombol[data-mati="1"] { border-color: #e2e8f0; background: #f8fafc; color: #64748b; }
+    #panduan-tombol .pd-ikon { display: inline-flex; width: 16px; height: 16px; border-radius: 999px; align-items: center; justify-content: center; background: #2563eb; color: #fff; font-size: 11px; font-weight: 700; }
+    #panduan-tombol[data-mati="1"] .pd-ikon { background: #94a3b8; }
+    .panduan-sorot { outline: 3px solid #f59e0b !important; outline-offset: 3px; animation: panduan-denyut 1.6s ease-out infinite; }
+    @keyframes panduan-denyut { 0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, .55); } 70% { box-shadow: 0 0 0 12px rgba(245, 158, 11, 0); } 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); } }
+    .panduan-gelembung { position: fixed; z-index: 46; pointer-events: none; background: #f59e0b; color: #1f1300; font-size: 12px; font-weight: 700;
+      padding: 5px 10px; border-radius: 8px; box-shadow: 0 6px 16px rgba(0, 0, 0, .18); white-space: nowrap; }
+    .panduan-gelembung::after { content: ''; position: absolute; left: var(--panah, 50%); transform: translateX(-50%); border: 6px solid transparent; }
+    .panduan-gelembung[data-arah="atas"]::after { top: 100%; border-top-color: #f59e0b; }
+    .panduan-gelembung[data-arah="bawah"]::after { bottom: 100%; border-bottom-color: #f59e0b; }
+    @media (max-width: 640px) { #panduan-kartu { left: 12px; right: 12px; bottom: 12px; width: auto; } #panduan-tombol .pd-teks { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .panduan-sorot { animation: none; } }
+    @media print { #panduan-kartu, #panduan-tombol, .panduan-gelembung { display: none !important; }
+      .panduan-sorot { outline: none !important; animation: none !important; box-shadow: none !important; } }
+  </style>
+  <script>
+    (function () {
+      'use strict';
+      const KUNCI = 'erapor_panduan_v1';
+      const S = {
+        tab: null,
+        kunjungan: { tutup: new Set(), diklik: new Set(), konfigDiubah: false },
+        tutupSesi: new Set(),    // arahan info yang sudah dijawab "Mengerti" (sampai halaman dimuat ulang)
+        kotorNilai: new Map(),   // "kelas||mapel" -> { kelas, mapel }
+        kotorWalas: new Map(),   // kelas -> { kelas }
+        tungguSimpan: null,      // { jenis: 'nilai'|'walas', kunci, waktu, mulai: bool }
+        sesaat: null,            // pesan sukses/gagal sementara { aturan, sampai }
+        paksa: false,            // dibuka lewat tombol Panduan walau sudah ditutup
+        aktif: null, sorot: null, gelembung: null, jadwal: 0
+      };
+
+      // ---------- Pengaturan pengguna (perangkat ini) ----------
+      function bacaSetelan() {
+        try { const v = JSON.parse(localStorage.getItem(KUNCI) || '{}'); return { mati: !!v.mati, sembunyi: Array.isArray(v.sembunyi) ? v.sembunyi : [] }; }
+        catch (e) { return { mati: false, sembunyi: [] }; }
+      }
+      function tulisSetelan(s) { try { localStorage.setItem(KUNCI, JSON.stringify(s)); } catch (e) { /* abaikan */ } }
+
+      // ---------- Membaca keadaan aplikasi tanpa mengubahnya ----------
+      const coba = (f, cadangan) => { try { const v = f(); return v === undefined ? cadangan : v; } catch (e) { return cadangan; } };
+      const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const $ = sel => document.querySelector(sel);
+      function konteks() {
+        const user = coba(() => currentUser, null);
+        return {
+          masuk: !!user && !coba(() => document.getElementById('app-screen').classList.contains('hidden'), true),
+          tab: coba(() => currentTab, ''),
+          peran: user ? user.role : '',
+          kelas: coba(() => selectedKelas, ''),
+          mapel: coba(() => selectedMapel, ''),
+          semester: (user && user.semester) || coba(() => semesterAktif(), '')
+        };
+      }
+      const namaMapel = m => coba(() => namaTampilMapel(m), m) || m;
+      const kunciNilai = (k, m) => `${k}||${m}`;
+      function konfigKosong(ctx) {
+        // e-Rapor SMK: konfigBelumLengkap; e-Rapor SMP: pengaturanBelumDiisi.
+        const cek = typeof konfigBelumLengkap === 'function' ? konfigBelumLengkap
+          : typeof pengaturanBelumDiisi === 'function' ? pengaturanBelumDiisi : null;
+        if (!cek || typeof getPenilaianConfig !== 'function') return false;
+        if (!ctx.kelas || ctx.kelas === 'ALL' || !ctx.mapel) return false;
+        return coba(() => cek(getPenilaianConfig(ctx.kelas, ctx.mapel)), false);
+      }
+      function bobotBelum100() {
+        const el = Array.from(document.querySelectorAll('#main-content span')).find(s => /^Total:\s*\d+%$/.test(s.textContent.trim()));
+        if (!el || /100%$/.test(el.textContent.trim())) return null;
+        return el.closest('[class*="opacity-60"]') ? null : el; // bobot % tidak dipakai
+      }
+      const terlihat = el => !!el && el.isConnected && !el.disabled && (el.offsetParent !== null || el.getClientRects().length > 0);
+
+      // ---------- Daftar arahan ----------
+      // jenis: info (bisa disembunyikan seterusnya), peringatan (ada yang belum disimpan), sukses.
+      const ATURAN = [
+        {
+          id: 'nilai-tertinggal', jenis: 'peringatan', tab: '*',
+          cocok: c => { const k = Array.from(S.kotorNilai.values()).find(x => c.tab !== 'input-nilai' || kunciNilai(x.kelas, x.mapel) !== kunciNilai(c.kelas, c.mapel)); return k ? { k } : null; },
+          judul: 'Nilai belum disimpan',
+          isi: (c, d) => `Nilai <b>${esc(namaMapel(d.k.mapel))}</b> kelas <b>${esc(d.k.kelas)}</b> sudah diubah tetapi belum dikirim ke Google Sheets. Wali kelas dan rapor belum bisa memakainya.`,
+          aksi: (c, d) => ({ label: 'Kembali & Simpan', jalankan: () => kembaliKeNilai(d.k) })
+        },
+        {
+          id: 'walas-tertinggal', jenis: 'peringatan', tab: '*',
+          cocok: c => { const k = Array.from(S.kotorWalas.values()).find(x => c.tab !== 'walas-input' || x.kelas !== c.kelas); return k ? { k } : null; },
+          judul: 'Data wali kelas belum disimpan',
+          isi: (c, d) => `Absensi, ekskul, atau catatan kelas <b>${esc(d.k.kelas)}</b> sudah diubah tetapi belum dikirim ke Google Sheets.`,
+          aksi: (c, d) => ({ label: 'Kembali & Simpan', jalankan: () => { coba(() => { selectedKelas = d.k.kelas; }); navigate('walas-input'); } })
+        },
+        {
+          id: 'nilai-konfig-kosong', jenis: 'peringatan', tab: 'input-nilai',
+          cocok: c => konfigKosong(c) ? {} : null,
+          judul: 'Isi pengaturan penilaian dulu',
+          isi: c => `KKM dan Jumlah TP untuk <b>${esc(namaMapel(c.mapel))}</b> kelas <b>${esc(c.kelas)}</b> masih 0. Klik <b>Atur KKM, Bobot % &amp; Jumlah TP</b>, isi angkanya, lalu ketik TP. Pengaturan tersimpan otomatis.`,
+          sorot: () => $('input[oninput*="\'kkm\'"], input[onchange*="\'kkm\'"]') || $('[onclick^="toggleKonfigPenilaian"]'),
+          teksSorot: () => $('input[oninput*="\'kkm\'"], input[onchange*="\'kkm\'"]') ? 'Isi KKM di sini' : 'Klik di sini dulu'
+        },
+        {
+          id: 'nilai-belum-simpan', jenis: 'peringatan', tab: 'input-nilai',
+          cocok: c => S.kotorNilai.has(kunciNilai(c.kelas, c.mapel)) ? {} : null,
+          judul: 'Jangan lupa klik Simpan Nilai',
+          isi: () => 'Ada nilai yang baru diubah. Klik <b>Simpan Nilai</b> supaya tersimpan ke Google Sheets dan muncul di rapor. Sebelum disimpan, nilai hanya ada di laptop ini.',
+          sorot: () => $('[onclick^="simpanNilaiKeServer"]'),
+          teksSorot: () => 'Klik Simpan Nilai'
+        },
+        {
+          id: 'nilai-bobot', jenis: 'peringatan', tab: 'input-nilai',
+          cocok: () => bobotBelum100() ? {} : null,
+          judul: 'Total bobot belum 100%',
+          isi: () => 'Ubah persentase Formatif, Sumatif TP, dan SAS/Akhir sampai totalnya <b>100%</b>, supaya nilai akhir terhitung benar.',
+          sorot: () => bobotBelum100(), teksSorot: () => 'Harus 100%'
+        },
+        {
+          id: 'nilai-konfig-diubah', jenis: 'info', tab: 'input-nilai',
+          cocok: () => S.kunjungan.konfigDiubah ? {} : null,
+          judul: 'Pengaturan tersimpan otomatis',
+          isi: () => 'KKM, bobot, dan jumlah TP disimpan otomatis untuk kelas dan mapel ini. Langkah berikutnya: klik <b>Ketik / Edit TP</b>, lalu isi nilai siswa dan klik <b>Simpan Nilai</b>.',
+          sorot: () => $('[onclick^="openModalTP"]'), teksSorot: () => 'Lanjut ketik TP'
+        },
+        {
+          id: 'nilai-cara', jenis: 'info', tab: 'input-nilai',
+          cocok: () => ({}),
+          judul: 'Cara mengisi nilai',
+          isi: () => `<ol><li>Pilih <b>kelas</b> dan <b>mata pelajaran</b> di bagian atas.</li><li>Isi nilai setiap siswa (atau impor dari Excel).</li><li>Klik <b>Simpan Nilai</b>. Nilai baru masuk rapor setelah disimpan.</li></ol>`
+        },
+        {
+          id: 'walas-belum-simpan', jenis: 'peringatan', tab: 'walas-input',
+          cocok: c => S.kotorWalas.has(c.kelas) ? {} : null,
+          judul: 'Jangan lupa Simpan Data Wali Kelas',
+          isi: () => 'Ada isian yang baru diubah. Klik <b>Simpan Data Wali Kelas</b> supaya absensi, ekskul, dan catatan tersimpan ke Google Sheets dan ikut tercetak di rapor.',
+          sorot: () => $('[onclick^="simpanWalasKeServer"]'), teksSorot: () => 'Klik untuk menyimpan'
+        },
+        {
+          id: 'walas-cara', jenis: 'info', tab: 'walas-input',
+          cocok: () => ({}),
+          judul: 'Data wali kelas',
+          isi: () => `<ol><li>Isi sakit, izin, alpa (atau impor absensi dari Excel).</li><li>Isi ekskul dan catatan wali kelas.</li><li>Klik <b>Simpan Data Wali Kelas</b>.</li></ol>`
+        },
+        {
+          id: 'cetak-atur-belum-simpan', jenis: 'peringatan', tab: 'cetak-rapor',
+          cocok: () => terlihat($('#atur-tombol-simpan')) ? {} : null,
+          judul: 'Pengaturan halaman belum disimpan',
+          isi: () => 'Pratinjau di laptop ini sudah memakai pengaturan baru, tetapi laptop lain belum. Klik <b>Simpan untuk Kelas Ini</b> agar semua laptop mencetak dengan pengaturan yang sama.',
+          sorot: () => $('#atur-tombol-simpan'), teksSorot: () => 'Klik untuk menyimpan'
+        },
+        {
+          id: 'cetak-muat-ulang', jenis: 'info', tab: 'cetak-rapor',
+          cocok: () => (!S.kunjungan.diklik.has('muat-ulang-cetak') && terlihat($('[onclick^="muatUlangNilaiCetak"]'))) ? {} : null,
+          judul: 'Sebelum mencetak rapor',
+          isi: () => `<ol><li>Klik <b>Muat Ulang Nilai</b> agar nilai terbaru dari guru ikut tercetak.</li><li>Periksa pratinjau rapor siswa.</li><li>Di jendela cetak Chrome pilih kertas <b>A4</b> dan Skala <b>Default</b>.</li></ol>`,
+          sorot: () => $('[onclick^="muatUlangNilaiCetak"]'), teksSorot: () => 'Klik dulu sebelum cetak'
+        },
+        {
+          id: 'cetak-siap', jenis: 'info', tab: 'cetak-rapor',
+          cocok: () => ({}),
+          judul: 'Setelan cetak Chrome',
+          isi: () => 'Di jendela cetak pilih kertas <b>A4</b>, Margin <b>Default</b>, dan Skala <b>Default (100)</b>. Kalau hasil cetak terlalu kecil, periksa angka Skala di <b>Setelan lainnya</b>.'
+        },
+        {
+          id: 'riwayat-admin', jenis: 'info', tab: 'riwayat-database',
+          cocok: c => (c.peran === 'admin' && !S.kunjungan.diklik.has('simpan-arsip') && terlihat($('[onclick^="simpanArsipSemesterAktif"]'))) ? {} : null,
+          judul: 'Simpan arsip semester',
+          isi: () => 'Klik <b>Simpan Arsip</b> sekali di tiap semester, sebelum daftar siswa diganti untuk tahun ajaran baru. Klik <b>Unduh Excel</b> untuk menyimpan cadangan.',
+          sorot: () => $('[onclick^="simpanArsipSemesterAktif"]'), teksSorot: () => 'Sekali tiap semester'
+        },
+        {
+          id: 'riwayat-walas', jenis: 'info', tab: 'riwayat-database',
+          cocok: () => ({}),
+          judul: 'Cadangan data rapor',
+          isi: () => 'Klik <b>Unduh Excel</b> pada semester yang diinginkan untuk menyimpan salinan nilai dan data kelas.'
+        },
+        {
+          id: 'leger-muat', jenis: 'info', tab: 'leger',
+          cocok: () => ({}),
+          judul: 'Leger memakai nilai yang sudah disimpan',
+          isi: () => 'Leger dan peringkat diambil dari nilai yang sudah disimpan guru ke Google Sheets. Klik <b>Muat Ulang Nilai</b> bila guru baru saja menyimpan.',
+          sorot: () => (S.kunjungan.diklik.has('muat-leger') ? null : $('[onclick*="renderLeger"], [onclick^="segarkanManual"]')),
+          teksSorot: () => 'Ambil nilai terbaru'
+        },
+        {
+          id: 'progres-sinkron', jenis: 'info', tab: 'progres-rapor',
+          cocok: () => ({}),
+          judul: 'Progres pengisian',
+          isi: () => 'Klik <b>Sinkronkan nilai</b> untuk melihat nilai terbaru yang sudah disimpan guru. Mapel yang belum lengkap perlu diisi dan disimpan oleh guru pengampunya.',
+          sorot: () => (S.kunjungan.diklik.has('sinkron') ? null : $('[onclick^="segarkanProgresRapor"]')), teksSorot: () => 'Ambil data terbaru'
+        },
+        {
+          id: 'belum-diisi-salin', jenis: 'info', tab: 'nilai-belum-diisi',
+          cocok: () => ({}),
+          judul: 'Mengingatkan guru',
+          isi: () => `<ol><li>Klik <b>Sinkronkan nilai</b> agar daftarnya terbaru.</li><li>Klik <b>Salin</b> pada guru yang dituju.</li><li>Tempel pesannya di WhatsApp guru tersebut.</li></ol>`,
+          sorot: () => (S.kunjungan.diklik.has('sinkron') ? null : $('[onclick^="segarkanNilaiBelumDiisi"]')), teksSorot: () => 'Ambil data terbaru'
+        },
+        {
+          id: 'pengampu-cara', jenis: 'info', tab: 'atur-pengampu',
+          cocok: () => ({}),
+          judul: 'Atur guru pengampu',
+          isi: () => 'Pilih guru di setiap baris kelas dan mapel. Pilihan langsung tersimpan ke database. Klik <b>Muat ulang dari Sheets</b> bila ada admin lain yang baru mengubahnya.'
+        },
+        {
+          id: 'akun-cara', jenis: 'info', tab: 'akun-guru',
+          cocok: () => ({}),
+          judul: 'Membagikan akun guru',
+          isi: () => 'Klik <b>Salin</b> di baris guru untuk menyalin pesan login, lalu kirim lewat WhatsApp ke guru tersebut.'
+        },
+        {
+          id: 'dashboard-guru', jenis: 'info', tab: 'dashboard',
+          cocok: c => c.peran === 'guru' ? {} : null,
+          judul: 'Selamat datang',
+          isi: c => `Semester aktif: <b>${esc(c.semester)}</b>.<ol><li>Buka menu <b>Nilai Akademik</b>.</li><li>Pilih kelas dan mapel, isi nilai siswa.</li><li>Klik <b>Simpan Nilai</b> di setiap kelas dan mapel.</li></ol>`,
+          sorot: () => $('#nav-input-nilai'), teksSorot: () => 'Mulai di sini'
+        },
+        {
+          id: 'dashboard-walas', jenis: 'info', tab: 'dashboard',
+          cocok: c => c.peran === 'walas' ? {} : null,
+          judul: 'Selamat datang, wali kelas',
+          isi: c => `Semester aktif: <b>${esc(c.semester)}</b>. Urutan kerja:<ol><li>Isi dan simpan nilai mapel yang Anda ajar.</li><li>Isi data wali kelas, lalu <b>Simpan Data Wali Kelas</b>.</li><li>Cek <b>Progres Pengisian Rapor</b>.</li><li>Buka <b>Cetak Rapor</b>, klik Muat Ulang Nilai, lalu cetak.</li></ol>`,
+          sorot: () => $('#nav-walas-input'), teksSorot: () => 'Data wali kelas'
+        },
+        {
+          id: 'dashboard-admin', jenis: 'info', tab: 'dashboard',
+          cocok: c => c.peran === 'admin' ? {} : null,
+          judul: 'Selamat datang, admin',
+          isi: c => `Semester aktif: <b>${esc(c.semester)}</b>.<ol><li>Periksa <b>Atur Guru Pengampu</b> dan <b>Akun Guru</b>.</li><li>Pantau <b>Progres Pengisian Rapor</b>.</li><li>Di akhir semester, buka <b>Riwayat &amp; Unduh Database</b> lalu klik Simpan Arsip.</li></ol>`
+        }
+      ];
+      const ATURAN_SESAAT = {
+        'nilai-tersimpan': { id: 'nilai-tersimpan', jenis: 'sukses', judul: 'Nilai tersimpan', isi: () => 'Nilai sudah dikirim ke Google Sheets dan bisa dipakai wali kelas untuk rapor.' },
+        'walas-tersimpan': { id: 'walas-tersimpan', jenis: 'sukses', judul: 'Data wali kelas tersimpan', isi: () => 'Absensi, ekskul, dan catatan sudah dikirim ke Google Sheets.' },
+        'gagal-simpan': { id: 'gagal-simpan', jenis: 'peringatan', judul: 'Penyimpanan belum berhasil', isi: () => 'Data belum masuk ke Google Sheets. Periksa koneksi internet, lalu klik tombol simpan sekali lagi.' }
+      };
+
+      // ---------- Aksi ----------
+      function kembaliKeNilai(k) {
+        coba(() => { selectedKelas = k.kelas; });
+        coba(() => { selectedKelasAkademik = k.kelas; });
+        coba(() => { selectedMapel = k.mapel; });
+        navigate('input-nilai', { kelas: k.kelas, mapel: k.mapel });
+        // e-Rapor SMP memulihkan pilihan kelas/mapel terakhir saat menu dibuka: pastikan kembali ke yang belum disimpan.
+        const kini = konteks();
+        if (kini.tab === 'input-nilai' && (kini.kelas !== k.kelas || kini.mapel !== k.mapel)) {
+          coba(() => { selectedKelas = k.kelas; });
+          coba(() => { selectedMapel = k.mapel; });
+          navigate('input-nilai');
+        }
+      }
+      function tutupKartu(seterusnya) {
+        const a = S.aktif;
+        if (a) {
+          if (a.aturan.jenis === 'sukses' || a.sesaat) S.sesaat = null;
+          else if (a.aturan.jenis === 'info') S.tutupSesi.add(a.aturan.id);
+          else S.kunjungan.tutup.add(a.aturan.id);
+          if (seterusnya && a.aturan.jenis === 'info') {
+            const st = bacaSetelan();
+            if (!st.sembunyi.includes(a.aturan.id)) st.sembunyi.push(a.aturan.id);
+            tulisSetelan(st);
+          }
+        }
+        S.paksa = false;
+        evaluasi();
+      }
+      function aturMati(mati) {
+        const st = bacaSetelan(); st.mati = !!mati; if (!mati) st.sembunyi = []; tulisSetelan(st);
+        S.paksa = !mati; S.kunjungan.tutup.clear(); S.tutupSesi.clear();
+        evaluasi();
+      }
+
+      // ---------- Tampilan ----------
+      function pasangTombol() {
+        if (document.getElementById('panduan-tombol')) return;
+        const status = document.getElementById('sync-status');
+        if (!status || !status.parentElement) return;
+        const b = document.createElement('button');
+        b.type = 'button'; b.id = 'panduan-tombol';
+        b.title = 'Tampilkan panduan untuk menu ini';
+        b.innerHTML = '<span class="pd-ikon">?</span><span class="pd-teks">Panduan</span>';
+        b.addEventListener('click', () => {
+          if (bacaSetelan().mati) { aturMati(false); return; }
+          if (S.aktif) { tutupKartu(false); return; }
+          S.paksa = true; S.kunjungan.tutup.clear(); S.tutupSesi.clear(); evaluasi();
+        });
+        status.parentElement.insertBefore(b, status);
+      }
+      function hapusSorot() {
+        if (S.sorot) S.sorot.classList.remove('panduan-sorot');
+        S.sorot = null;
+        if (S.gelembung) S.gelembung.remove();
+        S.gelembung = null;
+      }
+      function letakkanGelembung() {
+        const g = S.gelembung, el = S.sorot;
+        if (!g || !el) return;
+        const r = el.getBoundingClientRect();
+        const lebarLayar = window.innerWidth, tinggiLayar = window.innerHeight;
+        if (!r.width || r.bottom < 0 || r.top > tinggiLayar) { g.style.display = 'none'; return; }
+        g.style.display = '';
+        const gw = g.offsetWidth, gh = g.offsetHeight;
+        const atas = r.top - gh - 10 >= 4;
+        const x = Math.min(Math.max(4, r.left + r.width / 2 - gw / 2), lebarLayar - gw - 4);
+        g.dataset.arah = atas ? 'atas' : 'bawah';
+        g.style.left = x + 'px';
+        g.style.top = (atas ? r.top - gh - 10 : r.bottom + 10) + 'px';
+        g.style.setProperty('--panah', Math.min(Math.max(10, r.left + r.width / 2 - x), gw - 10) + 'px');
+      }
+      function pasangSorot(el, teks) {
+        if (S.sorot === el && S.gelembung && S.gelembung.textContent === teks) { letakkanGelembung(); return; }
+        hapusSorot();
+        if (!el) return;
+        S.sorot = el;
+        el.classList.add('panduan-sorot');
+        if (teks) {
+          const g = document.createElement('div');
+          g.className = 'panduan-gelembung'; g.textContent = teks; g.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(g);
+          S.gelembung = g;
+          letakkanGelembung();
+        }
+      }
+      function tampilkan(pilihan, ctx) {
+        const kartuLama = document.getElementById('panduan-kartu');
+        if (!pilihan) { if (kartuLama) kartuLama.remove(); hapusSorot(); S.aktif = null; return; }
+        const { aturan, data, sesaat } = pilihan;
+        const kunci = aturan.id + '|' + JSON.stringify(data || {}) + '|' + ctx.kelas + '|' + ctx.mapel + '|' + ctx.semester;
+        const elSorot = aturan.sorot ? coba(() => aturan.sorot(ctx, data), null) : null;
+        const sorotAda = elSorot && terlihat(elSorot) ? elSorot : null;
+        if (!kartuLama || !S.aktif || S.aktif.kunci !== kunci) {
+          const aksi = aturan.aksi ? aturan.aksi(ctx, data) : null;
+          const k = kartuLama || document.createElement('div');
+          k.id = 'panduan-kartu';
+          k.setAttribute('role', aturan.jenis === 'peringatan' ? 'alert' : 'status');
+          k.dataset.jenis = aturan.jenis;
+          k.dataset.aturan = aturan.id;
+          const label = aturan.jenis === 'peringatan' ? 'Perhatian' : aturan.jenis === 'sukses' ? 'Berhasil' : 'Panduan';
+          k.innerHTML = `
+            <div class="pd-kepala"><div><div class="pd-label">${label}</div><div class="pd-judul">${esc(aturan.judul)}</div></div>
+              <button type="button" class="pd-tutup" data-pd="tutup" aria-label="Tutup panduan">&times;</button></div>
+            <div class="pd-isi">${aturan.isi(ctx, data)}</div>
+            <div class="pd-aksi">
+              ${aksi ? `<button type="button" class="pd-utama" data-pd="aksi">${esc(aksi.label)}</button>` : ''}
+              ${aturan.sorot ? '<button type="button" data-pd="tunjuk">Tunjukkan tombolnya</button>' : ''}
+              <button type="button" data-pd="tutup">${aturan.jenis === 'sukses' ? 'Oke' : 'Mengerti'}</button>
+            </div>
+            <div class="pd-kaki">
+              ${aturan.jenis === 'info' ? '<button type="button" data-pd="sembunyi">Jangan tampilkan lagi</button>' : '<span></span>'}
+              <button type="button" data-pd="mati">Matikan semua panduan</button>
+            </div>`;
+          k.onclick = ev => {
+            const t = ev.target.closest('[data-pd]'); if (!t) return;
+            const p = t.dataset.pd;
+            if (p === 'tutup') tutupKartu(false);
+            else if (p === 'sembunyi') tutupKartu(true);
+            else if (p === 'mati') aturMati(true);
+            else if (p === 'aksi' && aksi) { S.paksa = false; aksi.jalankan(); }
+            else if (p === 'tunjuk' && S.sorot) { S.sorot.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(letakkanGelembung, 450); }
+          };
+          if (!kartuLama) document.body.appendChild(k);
+          S.aktif = { aturan, kunci, sesaat: !!sesaat };
+        }
+        const tunjuk = document.querySelector('#panduan-kartu [data-pd="tunjuk"]');
+        if (tunjuk) tunjuk.style.display = sorotAda ? '' : 'none';
+        pasangSorot(sorotAda, sorotAda && aturan.teksSorot ? coba(() => aturan.teksSorot(ctx, data), '') : '');
+      }
+
+      // ---------- Memilih arahan yang berlaku ----------
+      function pilih(ctx) {
+        const st = bacaSetelan();
+        if (S.sesaat) {
+          if (Date.now() < S.sesaat.sampai) return { aturan: S.sesaat.aturan, data: {}, sesaat: true };
+          S.sesaat = null;
+        }
+        for (const a of ATURAN) {
+          if (a.tab !== '*' && a.tab !== ctx.tab) continue;
+          const d = coba(() => a.cocok(ctx), null);
+          if (!d) continue;
+          const disembunyikan = (a.jenis === 'info' && (st.sembunyi.includes(a.id) || S.tutupSesi.has(a.id))) || S.kunjungan.tutup.has(a.id);
+          if (disembunyikan && !S.paksa) {
+            // Peringatan yang ditutup tetap menyorot tombolnya, tanpa kartu.
+            if (a.jenis === 'peringatan' && a.sorot) return { aturan: a, data: d, hanyaSorot: true };
+            continue;
+          }
+          return { aturan: a, data: d };
+        }
+        return null;
+      }
+      function evaluasi() {
+        S.jadwal = 0;
+        const ctx = konteks();
+        pasangTombol();
+        const tombol = document.getElementById('panduan-tombol');
+        const st = bacaSetelan();
+        if (tombol) tombol.dataset.mati = st.mati ? '1' : '0';
+        if (tombol) tombol.title = st.mati ? 'Panduan mati. Klik untuk menyalakan.' : 'Tampilkan panduan untuk menu ini';
+        if (!ctx.masuk) { tampilkan(null, ctx); return; }
+        const tempat = ctx.tab + '|' + ctx.kelas + '|' + ctx.mapel;
+        if (tempat !== S.tab) {
+          if (S.tab !== null) S.sesaat = null; // pesan berhasil/gagal hanya untuk halaman tempat menyimpan
+          S.tab = tempat;
+          S.kunjungan = { tutup: new Set(), diklik: new Set(), konfigDiubah: false };
+          S.paksa = false;
+        }
+        if (st.mati && !S.paksa) { tampilkan(null, ctx); return; }
+        const p = pilih(ctx);
+        if (p && p.hanyaSorot) {
+          const kartu = document.getElementById('panduan-kartu'); if (kartu) kartu.remove(); S.aktif = null;
+          const el = coba(() => p.aturan.sorot(ctx, p.data), null);
+          pasangSorot(el && terlihat(el) ? el : null, '');
+          return;
+        }
+        tampilkan(p, ctx);
+      }
+      function jadwalkan(ms) { if (S.jadwal) clearTimeout(S.jadwal); S.jadwal = setTimeout(evaluasi, ms == null ? 120 : ms); }
+
+      // ---------- Mendengarkan aktivitas guru ----------
+      function diMain(el) { const m = document.getElementById('main-content'); return !!(m && el && m.contains(el)); }
+      function catatIsian(ev) {
+        const t = ev.target;
+        if (!t || !diMain(t) || !t.matches('input, textarea, select') || t.type === 'file') return;
+        const ctx = konteks();
+        const attr = (t.getAttribute('oninput') || '') + (t.getAttribute('onchange') || '');
+        if (ctx.tab === 'input-nilai') {
+          if (/updatePenilaianConfigField/.test(attr) || t.id === 'cara-input-nilai') { S.kunjungan.konfigDiubah = true; S.kunjungan.tutup.delete('nilai-konfig-diubah'); }
+          else if (t.closest('tbody') && ctx.kelas && ctx.mapel && ctx.kelas !== 'ALL') S.kotorNilai.set(kunciNilai(ctx.kelas, ctx.mapel), { kelas: ctx.kelas, mapel: ctx.mapel });
+          else return;
+        } else if (ctx.tab === 'walas-input') {
+          if (t.closest('tbody') && ctx.kelas && ctx.kelas !== 'ALL') S.kotorWalas.set(ctx.kelas, { kelas: ctx.kelas });
+          else return;
+        } else return;
+        S.sesaat = null;
+        jadwalkan();
+      }
+      document.addEventListener('input', catatIsian, true);
+      document.addEventListener('change', ev => {
+        const t = ev.target; const ctx = konteks();
+        if (t && t.type === 'file' && diMain(t)) {
+          if (ctx.tab === 'input-nilai' && t.id === 'nilai-excel-input' && t.files && t.files.length) S.kotorNilai.set(kunciNilai(ctx.kelas, ctx.mapel), { kelas: ctx.kelas, mapel: ctx.mapel });
+          if (ctx.tab === 'walas-input' && t.files && t.files.length) S.kotorWalas.set(ctx.kelas, { kelas: ctx.kelas });
+          jadwalkan(); return;
+        }
+        catatIsian(ev);
+      }, true);
+      document.addEventListener('click', ev => {
+        const b = ev.target && ev.target.closest && ev.target.closest('button');
+        if (!b || b.closest('#panduan-kartu')) return;
+        const oc = b.getAttribute('onclick') || '';
+        const ctx = konteks();
+        const sebelum = S.tungguSimpan;
+        if (/^simpanNilaiKeServer/.test(oc)) S.tungguSimpan = { jenis: 'nilai', kunci: kunciNilai(ctx.kelas, ctx.mapel), waktu: Date.now(), mulai: false };
+        else if (/^simpanWalasKeServer/.test(oc)) S.tungguSimpan = { jenis: 'walas', kunci: ctx.kelas, waktu: Date.now(), mulai: false };
+        else if (/^muatUlangNilaiCetak/.test(oc)) S.kunjungan.diklik.add('muat-ulang-cetak');
+        else if (/^simpanArsipSemesterAktif/.test(oc)) S.kunjungan.diklik.add('simpan-arsip');
+        else if (/renderLeger|^segarkanManual/.test(oc)) S.kunjungan.diklik.add('muat-leger');
+        else if (/^segarkan(ProgresRapor|NilaiBelumDiisi)/.test(oc)) S.kunjungan.diklik.add('sinkron');
+        else if (b.id === 'terapkan-gabung-nilai') S.kotorNilai.set(kunciNilai(ctx.kelas, ctx.mapel), { kelas: ctx.kelas, mapel: ctx.mapel });
+        if (S.tungguSimpan && S.tungguSimpan !== sebelum) {
+          // Bila aplikasi tidak mengirim apa pun (mis. tidak ada perubahan), anggap tidak ada yang tertunda.
+          const tunggu = S.tungguSimpan;
+          setTimeout(() => {
+            if (S.tungguSimpan !== tunggu || tunggu.mulai) return;
+            if (tunggu.jenis === 'nilai' && !konfigKosong(konteks())) S.kotorNilai.delete(tunggu.kunci);
+            if (tunggu.jenis === 'walas') S.kotorWalas.delete(tunggu.kunci);
+            S.tungguSimpan = null; jadwalkan();
+          }, 1500);
+        }
+        jadwalkan(150);
+      }, true);
+      function sesaat(id, ms) { S.sesaat = { aturan: ATURAN_SESAAT[id], sampai: Date.now() + ms }; S.paksa = false; jadwalkan(0); setTimeout(() => jadwalkan(0), ms + 50); }
+      function amatiStatus() {
+        const el = document.getElementById('sync-status');
+        if (!el) return;
+        new MutationObserver(() => {
+          const teks = el.textContent.trim();
+          const t = S.tungguSimpan;
+          if (!t) return;
+          if (/^Menyimpan (Nilai|Data Walas)/.test(teks)) { t.mulai = true; return; }
+          if (t.jenis === 'nilai' && /^Nilai Tersimpan/.test(teks)) { S.kotorNilai.delete(t.kunci); S.tungguSimpan = null; if (!bacaSetelan().mati) sesaat('nilai-tersimpan', 5000); else jadwalkan(); }
+          else if (t.jenis === 'walas' && /^Data Walas Tersimpan/.test(teks)) { S.kotorWalas.delete(t.kunci); S.tungguSimpan = null; if (!bacaSetelan().mati) sesaat('walas-tersimpan', 5000); else jadwalkan(); }
+          else if (/^Gagal Simpan/.test(teks)) { S.tungguSimpan = null; if (!bacaSetelan().mati) sesaat('gagal-simpan', 9000); }
+        }).observe(el, { childList: true, characterData: true, subtree: true });
+      }
+      function mulai() {
+        const main = document.getElementById('main-content');
+        if (main) new MutationObserver(() => jadwalkan()).observe(main, { childList: true, subtree: true });
+        const app = document.getElementById('app-screen');
+        if (app) new MutationObserver(() => jadwalkan()).observe(app, { attributes: true, attributeFilter: ['class'] });
+        const judul = document.getElementById('page-title');
+        if (judul) new MutationObserver(() => jadwalkan()).observe(judul, { childList: true, characterData: true, subtree: true });
+        amatiStatus();
+        window.addEventListener('resize', letakkanGelembung);
+        document.addEventListener('scroll', letakkanGelembung, true);
+        jadwalkan(0);
+      }
+      window.PanduanErapor = { evaluasi, konteks, status: () => ({ aktif: S.aktif && S.aktif.aturan.id, sorot: S.sorot, kotorNilai: Array.from(S.kotorNilai.keys()), kotorWalas: Array.from(S.kotorWalas.keys()) }) };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mulai); else mulai();
+    })();
+  </script>
 </body>
 </html>
